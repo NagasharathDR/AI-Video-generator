@@ -70,6 +70,18 @@ class TelegramClient:
             payload["reply_markup"] = reply_markup
         return self.call("sendMessage", payload)
 
+    def edit_message(self, chat_id: str, message_id: int, text: str) -> None:
+        try:
+            self.call("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": text[:4000]})
+        except Exception:
+            pass
+
+    def send_chat_action(self, chat_id: str, action: str = "upload_video") -> None:
+        try:
+            self.call("sendChatAction", {"chat_id": chat_id, "action": action})
+        except Exception:
+            pass
+
     def send_video(
         self,
         chat_id: str,
@@ -136,19 +148,28 @@ APPROVAL_KEYBOARD = {
 }
 
 
-def render_verified_story(story: dict) -> List[str]:
+def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> List[str]:
     """Enforce verification safety gate, then render MP4 and write outputs."""
     report_lines = verify_story(story)
     write_verification_report(report_lines, REPORT_PATH)
     STORY_PATH.write_text(json.dumps(story, indent=2, ensure_ascii=False), encoding="utf-8")
 
     work_dir = OUTPUT_DIR / "_work"
+    if progress_cb:
+        progress_cb("Generating voiceover & comedy SFX...")
     wav_path, total_duration, scene_audios, voice_env = build_audio_track(
         scenes=story["scenes"],
         voice=story.get("voice", "en-IN-PrabhatNeural"),
         rate=story.get("rate", "+12%"),
         work_dir=work_dir,
     )
+    if progress_cb:
+        progress_cb("Rendering 1080x1920 video: 0%...")
+
+    def _on_pct(pct: int) -> None:
+        if progress_cb:
+            progress_cb(f"Rendering 1080x1920 video: {pct}%...")
+
     render_video(
         story=story,
         scene_audios=scene_audios,
@@ -156,6 +177,7 @@ def render_verified_story(story: dict) -> List[str]:
         mixed_wav=wav_path,
         out_mp4=VIDEO_PATH,
         voice_env=voice_env,
+        progress_cb=_on_pct if progress_cb else None,
     )
     CAPTION_PATH.write_text(story.get("caption", ""), encoding="utf-8")
     return report_lines
@@ -170,21 +192,58 @@ class BotController:
         self.handle = os.getenv("REEL_HANDLE", "@dailyindiabrief")
         self.lock = threading.Lock()
         self.skipped_titles: List[str] = []
+        self.busy = False
+        self.current_stage = "Idle"
 
-    def _notify(self, text: str) -> None:
+    def _notify(self, text: str) -> Optional[int]:
         if self.tg and self.chat_id:
-            self.tg.send_message(self.chat_id, text)
-        else:
-            print(f"[TG] {text}")
+            resp = self.tg.send_message(self.chat_id, text)
+            return resp.get("result", {}).get("message_id")
+        print(f"[TG] {text}")
+        return None
+
+    def _start_progress(self, initial_text: str):
+        self.current_stage = initial_text
+        msg_id = self._notify(f"[Backend] {initial_text}")
+
+        def _update(stage: str) -> None:
+            self.current_stage = stage
+            if self.tg and self.chat_id:
+                if msg_id is not None:
+                    self.tg.edit_message(self.chat_id, msg_id, f"[Backend] {stage}")
+                self.tg.send_chat_action(self.chat_id, "upload_video")
+            else:
+                print(f"[TG PROGRESS] {stage}")
+
+        return _update
+
+    def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
+        """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
+        if self.busy:
+            self._notify(f"Still working in background: {self.current_stage}\nI'll send the video as soon as it's ready!")
+            return
+
+        def _worker() -> None:
+            self.busy = True
+            try:
+                fn(*args, **kwargs)
+            except (VerificationError, Exception) as exc:
+                self._notify(f"Background task failed: {exc}")
+            finally:
+                self.busy = False
+                self.current_stage = "Idle"
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def generate_and_send(self, category_hint: Optional[str] = None, style: str = "funny interactive") -> None:
         with self.lock:
-            self._notify("Fetching & cross-verifying latest India, Geopolitics & IPL/Cricket news...")
+            update = self._start_progress("1/5 Fetching & cross-verifying latest India, Geopolitics & IPL news...")
             candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
             if candidates.get("corroborated_count", 0) == 0:
-                self._notify("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
+                update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
                 return
 
+            update("2/5 Selecting highest-weight non-repeating story via Free LLM...")
             story, provider = pick_and_write_story(
                 candidates_payload=candidates,
                 style=style,
@@ -192,9 +251,11 @@ class BotController:
                 category_hint=category_hint,
                 skip_titles=self.skipped_titles,
             )
-            self._notify(f"Selected story via {provider}: {story.get('title')}\nRendering animated Reel...")
-            report_lines = render_verified_story(story)
+            update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
+            report_lines = render_verified_story(story, progress_cb=lambda s: update(f"4/5 {s}"))
+            update("5/5 Uploading finished Reel to Telegram...")
             self._deliver_preview(story, report_lines, provider)
+            update("Done! Review your video below.")
 
     def handle_chat_command(self, text: str) -> None:
         cmd = text.strip()
@@ -204,15 +265,11 @@ class BotController:
             self._notify(
                 "Daily Reel Bot Ready!\n"
                 "- /new (or /new ipl, /new geopolitics): Generate a verified Reel\n"
+                "- /status: Check current draft or live background progress\n"
                 "- Reply with any edit (e.g. 'make it funnier', 'shorter hook', 'serious tone')\n"
                 "- Reply 'next news' to skip to the next highest-weight story\n"
                 "- Reply 'post' (or tap Post All) to approve & log/publish"
             )
-            return
-
-        if low.startswith("/new"):
-            hint = cmd[4:].strip() or None
-            self.generate_and_send(category_hint=hint)
             return
 
         if low == "/status":
@@ -220,7 +277,17 @@ class BotController:
             title = ""
             if STORY_PATH.exists():
                 title = json.loads(STORY_PATH.read_text(encoding="utf-8")).get("title", "")
-            self._notify(f"Current draft: {title or 'None'}\nVideo ready: {exists}")
+            busy_line = f"\nBackground job: {self.current_stage}" if self.busy else "\nBackground job: Idle"
+            self._notify(f"Current draft: {title or 'None'}\nVideo ready: {exists}{busy_line}")
+            return
+
+        if self.busy:
+            self._notify(f"Already working in background: {self.current_stage}\nPlease wait a moment for it to finish.")
+            return
+
+        if low.startswith("/new"):
+            hint = cmd[4:].strip() or None
+            self.generate_and_send(category_hint=hint)
             return
 
         if low in ("post", "ok post", "approve", "publish", "ok"):
@@ -246,10 +313,13 @@ class BotController:
                 if CANDIDATES_PATH.exists()
                 else fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
             )
-            self._notify(f"Updating Reel based on: \"{cmd}\"...")
+            update = self._start_progress(f"1/4 Rewriting story based on: \"{cmd}\"...")
             revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
-            report_lines = render_verified_story(revised)
+            update(f"2/4 Updated script via {provider}. Preparing audio...")
+            report_lines = render_verified_story(revised, progress_cb=lambda s: update(f"3/4 {s}"))
+            update("4/4 Uploading updated Reel to Telegram...")
             self._deliver_preview(revised, report_lines, provider)
+            update("Done! Review your updated video below.")
 
     def approve_and_post(self) -> None:
         with self.lock:
@@ -327,30 +397,30 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                         cb_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
                         if cb_chat != controller.chat_id:
                             continue
-                        tg.call("answerCallbackQuery", {"callback_query_id": cb["id"]})
+                        tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Got it! Working in background..."})
                         action = cb.get("data", "")
                         if action == "action:post":
-                            controller.approve_and_post()
+                            controller.run_in_background(controller.approve_and_post)
                         elif action == "action:next":
-                            controller.handle_chat_command("next news")
+                            controller.run_in_background(controller.handle_chat_command, "next news")
                         elif action == "action:funny":
-                            controller.handle_chat_command("make it funnier with punchy comedy reactions")
+                            controller.run_in_background(controller.handle_chat_command, "make it funnier with punchy comedy reactions")
                         elif action == "action:serious":
-                            controller.handle_chat_command("rewrite in a crisp serious news tone")
+                            controller.run_in_background(controller.handle_chat_command, "rewrite in a crisp serious news tone")
                         elif action == "action:cricket":
-                            controller.generate_and_send(category_hint="Cricket/IPL")
+                            controller.run_in_background(controller.generate_and_send, category_hint="Cricket/IPL")
                         elif action == "action:geopolitics":
-                            controller.generate_and_send(category_hint="Geopolitics")
+                            controller.run_in_background(controller.generate_and_send, category_hint="Geopolitics")
                     elif msg:
                         msg_chat = str(msg.get("chat", {}).get("id", ""))
                         if msg_chat != controller.chat_id:
                             continue
                         text = msg.get("text", "").strip()
                         if text:
-                            try:
+                            if text.lower() in ("/start", "/help", "help", "/status"):
                                 controller.handle_chat_command(text)
-                            except (VerificationError, Exception) as exc:
-                                controller._notify(f"Error: {exc}")
+                            else:
+                                controller.run_in_background(controller.handle_chat_command, text)
             except urllib.error.URLError:
                 time.sleep(5)
             except Exception as exc:

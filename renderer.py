@@ -6,7 +6,7 @@ import math
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 
 import imageio_ffmpeg
 import numpy as np
@@ -369,6 +369,7 @@ def render_video(
     out_mp4: Path,
     voice_env: List[float] | None = None,
     preview_dir: Path | None = None,
+    progress_cb: Callable[[int], None] | None = None,
 ) -> None:
     """Render all frames and pipe directly into FFmpeg to produce H.264 MP4."""
     fonts = {
@@ -440,6 +441,7 @@ def render_video(
 
     preview_targets = {int(total_frames * 0.08), int(total_frames * 0.45), int(total_frames * 0.88)}
     preview_idx = 1
+    next_pct = 25
 
     date_label = story.get("date_label", "INDIA NEWS BRIEF")
     handle = story.get("handle", "@dailyindiabrief")
@@ -558,6 +560,11 @@ def render_video(
             preview_idx += 1
 
         proc.stdin.write(composed.tobytes())
+        if progress_cb is not None and total_frames > 0:
+            pct = int(((frame_idx + 1) * 100) / total_frames)
+            if pct >= next_pct:
+                progress_cb(next_pct)
+                next_pct += 25
 
     proc.stdin.close()
     stderr_bytes = proc.stderr.read() if proc.stderr else b""

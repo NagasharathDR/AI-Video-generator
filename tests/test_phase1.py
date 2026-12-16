@@ -132,7 +132,9 @@ class Phase1Tests(unittest.TestCase):
             bot = BotController(tg=None, chat_id="")
             bot._notify = notes.append  # type: ignore[method-assign]
 
-            def fake_render(st: dict) -> list[str]:
+            def fake_render(st: dict, progress_cb=None) -> list[str]:
+                if progress_cb:
+                    progress_cb("Rendering 1080x1920 video: 50%...")
                 story_path.write_text(json.dumps(st), encoding="utf-8")
                 video_path.write_bytes(b"fake-mp4")
                 return ["TITLE: " + st["title"]]
