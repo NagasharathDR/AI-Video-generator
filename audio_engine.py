@@ -10,7 +10,7 @@ import subprocess
 import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import Callable, List, Optional
 
 import edge_tts
 import imageio_ffmpeg
@@ -221,6 +221,7 @@ def build_audio_track(
     rate: str,
     work_dir: Path,
     fps: int = 30,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
 ) -> tuple[Path, float, List[SceneAudio], List[float]]:
     """Synthesize all scenes, mix voiceover + SFX + ambient bed, and return timings."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -232,7 +233,10 @@ def build_audio_track(
     scene_words_local: List[List[WordTiming]] = []
 
     async def _run_all() -> None:
+        total = len(scenes)
         for i, sc in enumerate(scenes):
+            if progress_cb:
+                progress_cb(i + 1, total)
             mp3_path = work_dir / f"scene_{i:02d}.mp3"
             words = await _synthesize_scene(sc["narration"], voice, rate, mp3_path)
             scene_words_local.append(words)

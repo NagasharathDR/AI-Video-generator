@@ -156,12 +156,13 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
 
     work_dir = OUTPUT_DIR / "_work"
     if progress_cb:
-        progress_cb("Generating voiceover & comedy SFX...")
+        progress_cb("Generating voiceover (scene 1)...")
     wav_path, total_duration, scene_audios, voice_env = build_audio_track(
         scenes=story["scenes"],
         voice=story.get("voice", "en-IN-PrabhatNeural"),
         rate=story.get("rate", "+12%"),
         work_dir=work_dir,
+        progress_cb=(lambda idx, tot: progress_cb(f"Generating voiceover (scene {idx}/{tot})...")) if progress_cb else None,
     )
     if progress_cb:
         progress_cb("Rendering 1080x1920 video: 0%...")
@@ -183,6 +184,61 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
     return report_lines
 
 
+class _ProgressTracker:
+    """Context manager sending live edits every 15s and a chat ping every 55s."""
+
+    def __init__(self, controller: "BotController", initial_text: str) -> None:
+        self.controller = controller
+        self.stage = initial_text
+        self.started_at = time.monotonic()
+        self.msg_id: Optional[int] = None
+        self.stop_event = threading.Event()
+        self.thread: Optional[threading.Thread] = None
+
+    def __enter__(self) -> "_ProgressTracker":
+        self.controller.current_stage = self.stage
+        print(f"[BACKEND] {self.stage}", flush=True)
+        self.msg_id = self.controller._notify(f"[Backend] {self.stage}")
+        if self.controller.tg and self.controller.chat_id:
+            self.thread = threading.Thread(target=self._heartbeat_loop, daemon=True)
+            self.thread.start()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.stop_event.set()
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=1.0)
+
+    def update(self, stage: str) -> None:
+        self.stage = stage
+        self.controller.current_stage = stage
+        print(f"[BACKEND] {stage}", flush=True)
+        elapsed = int(time.monotonic() - self.started_at)
+        if self.controller.tg and self.controller.chat_id:
+            if self.msg_id is not None:
+                self.controller.tg.edit_message(self.controller.chat_id, self.msg_id, f"[Backend] {stage} ({elapsed}s)")
+            self.controller.tg.send_chat_action(self.controller.chat_id, "upload_video")
+
+    def _heartbeat_loop(self) -> None:
+        next_chat_ping = 55
+        while not self.stop_event.wait(15.0):
+            elapsed = int(time.monotonic() - self.started_at)
+            if self.controller.tg and self.controller.chat_id:
+                if self.msg_id is not None:
+                    self.controller.tg.edit_message(
+                        self.controller.chat_id,
+                        self.msg_id,
+                        f"[Backend] Still working ({elapsed}s): {self.stage}",
+                    )
+                self.controller.tg.send_chat_action(self.controller.chat_id, "upload_video")
+                if elapsed >= next_chat_ping:
+                    mins = elapsed // 60
+                    secs = elapsed % 60
+                    dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
+                    self.controller._notify(f"Still working in background ({dur_str}): {self.stage}")
+                    next_chat_ping += 55
+
+
 class BotController:
     """Stateful controller connecting news fetching, Free LLM edits, rendering, and Telegram."""
 
@@ -199,23 +255,8 @@ class BotController:
         if self.tg and self.chat_id:
             resp = self.tg.send_message(self.chat_id, text)
             return resp.get("result", {}).get("message_id")
-        print(f"[TG] {text}")
+        print(f"[TG] {text}", flush=True)
         return None
-
-    def _start_progress(self, initial_text: str):
-        self.current_stage = initial_text
-        msg_id = self._notify(f"[Backend] {initial_text}")
-
-        def _update(stage: str) -> None:
-            self.current_stage = stage
-            if self.tg and self.chat_id:
-                if msg_id is not None:
-                    self.tg.edit_message(self.chat_id, msg_id, f"[Backend] {stage}")
-                self.tg.send_chat_action(self.chat_id, "upload_video")
-            else:
-                print(f"[TG PROGRESS] {stage}")
-
-        return _update
 
     def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
         """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
@@ -237,25 +278,25 @@ class BotController:
 
     def generate_and_send(self, category_hint: Optional[str] = None, style: str = "funny interactive") -> None:
         with self.lock:
-            update = self._start_progress("1/5 Fetching & cross-verifying latest India, Geopolitics & IPL news...")
-            candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
-            if candidates.get("corroborated_count", 0) == 0:
-                update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
-                return
+            with _ProgressTracker(self, "1/5 Fetching & cross-verifying latest India, Geopolitics & IPL news...") as tracker:
+                candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
+                if candidates.get("corroborated_count", 0) == 0:
+                    tracker.update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
+                    return
 
-            update("2/5 Selecting highest-weight non-repeating story via Free LLM...")
-            story, provider = pick_and_write_story(
-                candidates_payload=candidates,
-                style=style,
-                handle=self.handle,
-                category_hint=category_hint,
-                skip_titles=self.skipped_titles,
-            )
-            update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
-            report_lines = render_verified_story(story, progress_cb=lambda s: update(f"4/5 {s}"))
-            update("5/5 Uploading finished Reel to Telegram...")
-            self._deliver_preview(story, report_lines, provider)
-            update("Done! Review your video below.")
+                tracker.update("2/5 Selecting highest-weight non-repeating story via Free LLM...")
+                story, provider = pick_and_write_story(
+                    candidates_payload=candidates,
+                    style=style,
+                    handle=self.handle,
+                    category_hint=category_hint,
+                    skip_titles=self.skipped_titles,
+                )
+                tracker.update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
+                report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"4/5 {s}"))
+                tracker.update("5/5 Uploading finished Reel to Telegram...")
+                self._deliver_preview(story, report_lines, provider)
+                tracker.update("Done! Review your video below.")
 
     def handle_chat_command(self, text: str) -> None:
         cmd = text.strip()
@@ -313,13 +354,13 @@ class BotController:
                 if CANDIDATES_PATH.exists()
                 else fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
             )
-            update = self._start_progress(f"1/4 Rewriting story based on: \"{cmd}\"...")
-            revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
-            update(f"2/4 Updated script via {provider}. Preparing audio...")
-            report_lines = render_verified_story(revised, progress_cb=lambda s: update(f"3/4 {s}"))
-            update("4/4 Uploading updated Reel to Telegram...")
-            self._deliver_preview(revised, report_lines, provider)
-            update("Done! Review your updated video below.")
+            with _ProgressTracker(self, f"1/4 Rewriting story based on: \"{cmd}\"...") as tracker:
+                revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
+                tracker.update(f"2/4 Updated script via {provider}. Preparing audio...")
+                report_lines = render_verified_story(revised, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
+                tracker.update("4/4 Uploading updated Reel to Telegram...")
+                self._deliver_preview(revised, report_lines, provider)
+                tracker.update("Done! Review your updated video below.")
 
     def approve_and_post(self) -> None:
         with self.lock:

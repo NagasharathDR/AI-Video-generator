@@ -441,7 +441,7 @@ def render_video(
 
     preview_targets = {int(total_frames * 0.08), int(total_frames * 0.45), int(total_frames * 0.88)}
     preview_idx = 1
-    next_pct = 25
+    next_pct = 10
 
     date_label = story.get("date_label", "INDIA NEWS BRIEF")
     handle = story.get("handle", "@dailyindiabrief")
@@ -564,7 +564,7 @@ def render_video(
             pct = int(((frame_idx + 1) * 100) / total_frames)
             if pct >= next_pct:
                 progress_cb(next_pct)
-                next_pct += 25
+                next_pct += 10
 
     proc.stdin.close()
     stderr_bytes = proc.stderr.read() if proc.stderr else b""
