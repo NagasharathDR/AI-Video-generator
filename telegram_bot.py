@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from audio_engine import build_audio_track
-from fetch_news import fetch_verified_candidates
+from fetch_news import fetch_topic_context, fetch_verified_candidates
 from history_store import HistoryStore
 from llm_brain import pick_and_write_story, revise_story
 from publishers.manager import publish_all
@@ -264,8 +264,10 @@ class BotController:
             self._notify(f"Still working in background: {self.current_stage}\nI'll send the video as soon as it's ready!")
             return
 
+        self.busy = True
+        self.current_stage = "Starting background task..."
+
         def _worker() -> None:
-            self.busy = True
             try:
                 fn(*args, **kwargs)
             except (VerificationError, Exception) as exc:
@@ -322,10 +324,6 @@ class BotController:
             self._notify(f"Current draft: {title or 'None'}\nVideo ready: {exists}{busy_line}")
             return
 
-        if self.busy:
-            self._notify(f"Already working in background: {self.current_stage}\nPlease wait a moment for it to finish.")
-            return
-
         if low.startswith("/new"):
             hint = cmd[4:].strip() or None
             self.generate_and_send(category_hint=hint)
@@ -354,7 +352,11 @@ class BotController:
                 if CANDIDATES_PATH.exists()
                 else fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
             )
-            with _ProgressTracker(self, f"1/4 Rewriting story based on: \"{cmd}\"...") as tracker:
+            with _ProgressTracker(self, f"1/4 Re-checking news & rewriting based on: \"{cmd}\"...") as tracker:
+                if any(k in low for k in ("re check", "recheck", "check", "update", "news", "latest", "highest", "price", "more")):
+                    candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
+                    topic_q = f"{current_story.get('title', '')} {cmd}"
+                    candidates["topic_recheck_results"] = fetch_topic_context(topic_q)
                 revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
                 tracker.update(f"2/4 Updated script via {provider}. Preparing audio...")
                 report_lines = render_verified_story(revised, progress_cb=lambda s: tracker.update(f"3/4 {s}"))

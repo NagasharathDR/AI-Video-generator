@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import email.utils
+import html
 import json
+import re
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -40,6 +43,12 @@ def _parse_pub_age_hours(pub_date: str) -> float:
         return 24.0
 
 
+def _clean_summary(raw: str, max_len: int = 320) -> str:
+    text = html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_len]
+
+
 def _fetch_feed(
     source_name: str,
     category: str,
@@ -56,10 +65,11 @@ def _fetch_feed(
         title = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
         pub_date = (item.findtext("pubDate") or "").strip()
+        summary = _clean_summary(item.findtext("description") or "")
         if not title or not link:
             continue
         if kw_filter is not None:
-            low = title.lower()
+            low = f"{title} {summary}".lower()
             if not any(tok in low for tok in kw_filter):
                 continue
         age_h = _parse_pub_age_hours(pub_date)
@@ -68,6 +78,7 @@ def _fetch_feed(
                 "source": source_name,
                 "category": category,
                 "title": title,
+                "summary": summary,
                 "link": link,
                 "pub_date": pub_date,
                 "age_hours": round(age_h, 1),
@@ -77,6 +88,17 @@ def _fetch_feed(
         if len(items) >= limit:
             break
     return items
+
+
+def fetch_topic_context(query: str, limit: int = 6) -> List[dict]:
+    """Fetch fresh Google News India RSS snippets when the user asks to re-check facts."""
+    q = urllib.parse.quote_plus(f"{query} when:2d")
+    url = f"https://news.google.com/rss/search?q={q}&hl=en-IN&gl=IN&ceid=IN:en"
+    try:
+        items = _fetch_feed("Google News Search", "Recheck", url, None, limit=limit)
+        return [{"title": it["title"], "summary": it["summary"], "link": it["link"]} for it in items]
+    except Exception:
+        return []
 
 
 def fetch_verified_candidates(
@@ -127,7 +149,10 @@ def fetch_verified_candidates(
                     "source_count": len(sources_seen),
                     "min_age_hours": min_age,
                     "weight_score": weight_score,
-                    "sources": [{"source": m["source"], "title": m["title"], "link": m["link"]} for m in matches],
+                    "sources": [
+                        {"source": m["source"], "title": m["title"], "summary": m.get("summary", ""), "link": m["link"]}
+                        for m in matches
+                    ],
                 }
             )
 

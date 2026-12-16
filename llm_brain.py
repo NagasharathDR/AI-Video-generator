@@ -267,10 +267,13 @@ def revise_story(
 ) -> Tuple[dict, str]:
     """Revise the current story based on Telegram user chat feedback."""
     top_pool = candidates_payload.get("corroborated_stories", [])[:6]
+    recheck = candidates_payload.get("topic_recheck_results", [])
     prompt = (
         f"User Telegram feedback: {instruction!r}\n"
         f"Channel handle: {handle}\n\n"
         f"Current story JSON:\n{json.dumps(current_story, indent=2, ensure_ascii=False)}\n\n"
+        f"Fresh topic re-check snippets (if user asked to re-check facts/players/prices):\n"
+        f"{json.dumps(recheck, indent=2, ensure_ascii=False)}\n\n"
         f"Available verified news candidates (use if user asked for next/different news or category):\n"
         f"{json.dumps(top_pool, indent=2, ensure_ascii=False)}\n\n"
         f"Apply the user's instruction faithfully and return the complete updated story JSON."

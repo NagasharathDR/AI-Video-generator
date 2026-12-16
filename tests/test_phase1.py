@@ -151,7 +151,15 @@ class Phase1Tests(unittest.TestCase):
             ):
                 bot.handle_chat_command("/new ipl")
                 self.assertTrue(video_path.exists())
-                bot.handle_chat_command("make it funnier")
+                # Also verify run_in_background actually runs handle_chat_command (regression test for busy-flag bug)
+                bot.run_in_background(bot.handle_chat_command, "make it funnier")
+                import time
+                for _ in range(40):
+                    if not bot.busy:
+                        break
+                    time.sleep(0.05)
+                self.assertFalse(bot.busy)
+                self.assertFalse(any("Already working in background" in n for n in notes))
                 bot.handle_chat_command("post")
 
             hist = HistoryStore(history_path)
