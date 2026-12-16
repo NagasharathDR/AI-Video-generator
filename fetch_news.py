@@ -21,13 +21,29 @@ from history_store import HistoryStore, extract_keywords
 RSS_FEEDS: List[Tuple[str, str, str, Tuple[str, ...] | None]] = [
     ("The Hindu - National", "India", "https://www.thehindu.com/news/national/feeder/default.rss", None),
     ("Indian Express - India", "India", "https://indianexpress.com/section/india/feed/", None),
+    ("Times of India - India", "India", "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms", None),
+    ("NDTV - India", "India", "https://feeds.feedburner.com/ndtvnews-india-news", None),
     ("Google News India", "India", "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", None),
+    ("LiveMint - Business & Markets", "Tech/Business", "https://www.livemint.com/rss/news", None),
+    ("The Hindu - SciTech", "Tech/Business", "https://www.thehindu.com/sci-tech/technology/feeder/default.rss", None),
+    ("Google News India Tech & Biz", "Tech/Business", "https://news.google.com/rss/search?q=(ISRO+OR+AI+OR+RBI+OR+UPI+OR+startup+OR+Sensex+OR+tech)+India+when:2d&hl=en-IN&gl=IN&ceid=IN:en", None),
     ("BBC World", "Geopolitics", "https://feeds.bbci.co.uk/news/world/rss.xml", None),
-    ("Google News Geopolitics", "Geopolitics", "https://news.google.com/rss/search?q=geopolitics+OR+India+foreign+policy+when:2d&hl=en-IN&gl=IN&ceid=IN:en", None),
+    ("Google News Geopolitics", "Geopolitics", "https://news.google.com/rss/search?q=geopolitics+OR+India+foreign+policy+OR+global+summit+when:2d&hl=en-IN&gl=IN&ceid=IN:en", None),
     ("ESPNcricinfo", "Cricket/IPL", "https://www.espncricinfo.com/rss/content/story/feeds/0.xml", ("india", "ipl", "bcci", "rohit", "kohli", "bumrah", "dhoni", "csk", "mi", "rcb", "kkr", "srh", "rr", "dc", "pbks", "lsg", "gt")),
     ("The Hindu - Cricket", "Cricket/IPL", "https://www.thehindu.com/sport/cricket/feeder/default.rss", ("india", "ipl", "bcci", "test", "odi", "t20", "virat", "rohit", "bumrah")),
     ("Google News IPL & India Cricket", "Cricket/IPL", "https://news.google.com/rss/search?q=IPL+OR+%22India+cricket%22+OR+BCCI+when:2d&hl=en-IN&gl=IN&ceid=IN:en", None),
 ]
+
+HIGH_ATTENTION_TERMS = {
+    "crore", "lakh", "billion", "million", "record", "historic", "first", "ban",
+    "banned", "launch", "launched", "isro", "rbi", "upi", "rupee", "gold", "sensex",
+    "nifty", "deal", "summit", "tax", "free", "ai", "crash", "breakthrough", "rule",
+    "warning", "scam", "alert", "shock", "expensive", "retire", "retires", "verdict",
+}
+LOW_SIGNAL_PHRASES = (
+    "yearender", "horoscope", "panchang", "quiz", "crossword", "will hear",
+    "live updates:", "morning briefing", "evening wrap",
+)
 
 
 def _parse_pub_age_hours(pub_date: str) -> float:
@@ -82,7 +98,8 @@ def _fetch_feed(
                 "link": link,
                 "pub_date": pub_date,
                 "age_hours": round(age_h, 1),
-                "keywords": sorted(extract_keywords(title)),
+                "keywords": sorted(extract_keywords(f"{title} {summary[:140]}")),
+                "title_keywords": sorted(extract_keywords(title)),
             }
         )
         if len(items) >= limit:
@@ -123,13 +140,16 @@ def fetch_verified_candidates(
         if i in used:
             continue
         kw_i = set(item["keywords"])
+        title_kw_i = set(item.get("title_keywords", item["keywords"]))
         matches = [item]
         sources_seen = {item["source"]}
         for j in range(i + 1, len(all_items)):
             other = all_items[j]
             if other["source"] in sources_seen:
                 continue
-            if len(kw_i & set(other["keywords"])) >= 2:
+            title_overlap = len(title_kw_i & set(other.get("title_keywords", other["keywords"])))
+            full_overlap = len(kw_i & set(other["keywords"]))
+            if title_overlap >= 2 or full_overlap >= 3:
                 matches.append(other)
                 sources_seen.add(other["source"])
                 used.add(j)
@@ -139,9 +159,13 @@ def fetch_verified_candidates(
             if history and history.is_duplicate(item["title"]):
                 continue
             min_age = min(m["age_hours"] for m in matches)
-            # High-weight formula: more corroborating outlets + fresher story = higher rank
-            freshness_bonus = max(0.0, 24.0 - min_age) * 0.6
-            weight_score = round(len(sources_seen) * 25.0 + freshness_bonus, 1)
+            # High-weight formula: outlet count + recency + attention boost - dry filler penalty
+            freshness_bonus = max(0.0, 24.0 - min_age) * 0.65
+            combined_low = f"{item['title']} {item.get('summary', '')}".lower()
+            attention_hits = sum(1 for term in HIGH_ATTENTION_TERMS if re.search(rf"\b{re.escape(term)}\b", combined_low))
+            attention_bonus = min(20.0, attention_hits * 5.0)
+            filler_penalty = 22.0 if any(p in combined_low for p in LOW_SIGNAL_PHRASES) else 0.0
+            weight_score = round(len(sources_seen) * 24.0 + freshness_bonus + attention_bonus - filler_penalty, 1)
             corroborated.append(
                 {
                     "headline": item["title"],

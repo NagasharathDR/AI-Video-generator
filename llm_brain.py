@@ -137,15 +137,39 @@ def _call_gemini(prompt: str) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY not set")
-    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    payload = {
-        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096, "responseMimeType": "application/json"},
-    }
-    data = _post_json(url, payload, headers={})
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+    primary = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    models = []
+    for m in (primary, "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemma-4-31b-it"):
+        if m and m not in models:
+            models.append(m)
+    last_err: Exception | None = None
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        if model.startswith("gemma-"):
+            payload = {
+                "contents": [{"role": "user", "parts": [{"text": f"{SYSTEM_PROMPT}\n\n{prompt}"}]}],
+                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096},
+            }
+        else:
+            payload = {
+                "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096, "responseMimeType": "application/json"},
+            }
+        try:
+            data = _post_json(url, payload, headers={})
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code in (429, 500, 502, 503, 504, 404):
+                continue
+            raise
+        except Exception as exc:
+            last_err = exc
+            continue
+    if last_err is not None:
+        raise last_err
+    raise RuntimeError("No Gemini models succeeded")
 
 
 def _call_openai_compat(url: str, api_key: str, model: str, prompt: str, extra_headers: Dict[str, str] | None = None) -> str:
@@ -176,14 +200,39 @@ def _call_openrouter_free(prompt: str) -> str:
     api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("OPENROUTER_API_KEY not set")
-    model = os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free").strip()
-    return _call_openai_compat(
-        "https://openrouter.ai/api/v1/chat/completions",
-        api_key,
-        model,
-        prompt,
-        extra_headers={"HTTP-Referer": "https://localhost", "X-Title": "DailyIndiaReels"},
-    )
+    primary = os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free").strip()
+    models = []
+    for m in (
+        primary,
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "z-ai/glm-5.3:free",
+        "google/gemma-4-26b-a4b-it:free",
+    ):
+        if m and m not in models:
+            models.append(m)
+    last_err: Exception | None = None
+    for model in models:
+        try:
+            return _call_openai_compat(
+                "https://openrouter.ai/api/v1/chat/completions",
+                api_key,
+                model,
+                prompt,
+                extra_headers={"HTTP-Referer": "https://localhost", "X-Title": "DailyIndiaReels"},
+            )
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code in (404, 429, 500, 502, 503, 504):
+                continue
+            raise
+        except Exception as exc:
+            last_err = exc
+            continue
+    if last_err is not None:
+        raise last_err
+    raise RuntimeError("No OpenRouter free models succeeded")
 
 
 def _call_deepseek_direct(prompt: str) -> str:
@@ -332,7 +381,25 @@ def pick_and_write_story(
     if not filtered:
         raise LLMError("No corroborated non-repeating news candidates available.")
 
-    top_pool = filtered[:10]
+    # Build a category-diverse high-weight pool so one topic doesn't crowd out the digest
+    if category_hint:
+        top_pool = filtered[:10]
+    else:
+        top_pool = []
+        seen_hl = set()
+        for cat in ("India", "Tech/Business", "Geopolitics", "Cricket/IPL"):
+            cat_items = [s for s in filtered if s.get("category") == cat][:3]
+            for it in cat_items:
+                if it["headline"] not in seen_hl:
+                    top_pool.append(it)
+                    seen_hl.add(it["headline"])
+        for it in filtered:
+            if len(top_pool) >= 12:
+                break
+            if it["headline"] not in seen_hl:
+                top_pool.append(it)
+                seen_hl.add(it["headline"])
+        top_pool.sort(key=lambda s: s["weight_score"], reverse=True)
     count = max(1, min(4, story_count))
     today_label = datetime.now().strftime("%b %d, %Y").upper()
     lang_desc = LANGUAGE_LABELS.get(lang, LANGUAGE_LABELS["en"])
