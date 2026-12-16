@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import platform
 import shutil
 import subprocess
 import wave
@@ -33,25 +34,64 @@ class SceneAudio:
     words: List[WordTiming]
 
 
+def _sapi_fallback_wav(text: str, wav_path: Path) -> List[WordTiming]:
+    """Offline Windows System.Speech fallback if cloud Edge TTS is unavailable."""
+    ps_script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.Rate = 2; "
+        f"$s.SetOutputToWaveFile('{str(wav_path).replace(chr(39), chr(39)*2)}'); "
+        "$s.Speak($env:TTS_TEXT); "
+        "$s.Dispose()"
+    )
+    env = dict(**__import__("os").environ, TTS_TEXT=text)
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], env=env, check=True, capture_output=True)
+    with wave.open(str(wav_path), "rb") as wf:
+        dur = wf.getnframes() / float(wf.getframerate() or 22050)
+    tokens = text.split()
+    if not tokens:
+        return []
+    step = dur / len(tokens)
+    return [WordTiming(text=tok, start=i * step, end=(i + 1) * step) for i, tok in enumerate(tokens)]
+
+
 async def _synthesize_scene(
     text: str,
     voice: str,
     rate: str,
     mp3_path: Path,
 ) -> List[WordTiming]:
-    """Synthesize a single scene's narration to MP3 and capture word boundaries."""
-    communicate = edge_tts.Communicate(text, voice=voice, rate=rate, boundary="WordBoundary")
-    words: List[WordTiming] = []
-    with mp3_path.open("wb") as f:
-        async for chunk in communicate.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                f.write(chunk["data"])
-            elif ctype == "WordBoundary":
-                offset_s = chunk["offset"] / 10_000_000.0
-                dur_s = chunk["duration"] / 10_000_000.0
-                words.append(WordTiming(text=chunk["text"], start=offset_s, end=offset_s + max(dur_s, 0.08)))
-    return words
+    """Synthesize a single scene's narration with retries, voice fallbacks, and offline backup."""
+    voice_candidates = []
+    for v in (voice, "en-IN-NeerjaNeural", "en-US-AndrewNeural"):
+        if v and v not in voice_candidates:
+            voice_candidates.append(v)
+
+    last_exc: Exception | None = None
+    for v in voice_candidates:
+        for attempt in range(2):
+            try:
+                communicate = edge_tts.Communicate(text, voice=v, rate=rate, boundary="WordBoundary")
+                words: List[WordTiming] = []
+                audio_bytes = bytearray()
+                async for chunk in communicate.stream():
+                    ctype = chunk.get("type")
+                    if ctype == "audio":
+                        audio_bytes.extend(chunk["data"])
+                    elif ctype == "WordBoundary":
+                        offset_s = chunk["offset"] / 10_000_000.0
+                        dur_s = chunk["duration"] / 10_000_000.0
+                        words.append(WordTiming(text=chunk["text"], start=offset_s, end=offset_s + max(dur_s, 0.08)))
+                if audio_bytes:
+                    mp3_path.write_bytes(bytes(audio_bytes))
+                    return words
+            except Exception as exc:
+                last_exc = exc
+                await asyncio.sleep(1.0 * (attempt + 1))
+
+    if platform.system() == "Windows":
+        return _sapi_fallback_wav(text, mp3_path)
+    raise RuntimeError(f"TTS synthesis failed across all voices: {last_exc}")
 
 
 def _mp3_to_pcm_mono(mp3_path: Path) -> np.ndarray:
@@ -196,6 +236,7 @@ def build_audio_track(
             mp3_path = work_dir / f"scene_{i:02d}.mp3"
             words = await _synthesize_scene(sc["narration"], voice, rate, mp3_path)
             scene_words_local.append(words)
+            await asyncio.sleep(0.35)
 
     asyncio.run(_run_all())
 

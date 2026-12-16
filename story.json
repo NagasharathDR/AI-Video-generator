@@ -1,107 +1,150 @@
 {
-  "title": "Funny Interactive: Microsoft Cloud Nap & IndiGo Flights",
-  "date_label": "DEC 15, 2026 • COMEDY NEWS",
-  "handle": "@dailyindiabrief",
+  "title": "IPL 2027 Auction & Livingstone Shock",
+  "category": "Cricket/IPL",
+  "date_label": "DEC 16, 2026 • INDIA BRIEF",
+  "handle": "@kanagDailydose",
   "presenter": "fox",
   "desk_label": "COMEDY DESK",
   "voice": "en-IN-PrabhatNeural",
   "rate": "+12%",
+  "caption": "Liam Livingstone retires from the IPL while the IPL 2027 mini-auction heats up in Goa! Drop your thoughts below. 👇🏏 #IPL2027 #CricketNews #BenStokes #KanagDailyDose",
   "verification": {
     "verified": true,
-    "verified_at": "2026-12-15T19:28:00+05:30",
-    "notes": "Cross-checked flight counts, passenger impact, and Microsoft Azure root cause across official and national news sources.",
+    "verified_at": "2026-12-16T07:22:39.180632+00:00",
+    "notes": "Cross-checked across ESPNcricinfo and The Hindu cricket updates.",
     "sources": [
       {
-        "name": "Ministry of Civil Aviation (PIB)",
-        "url": "https://pib.gov.in",
+        "name": "ESPNcricinfo",
+        "url": "https://www.cricinfo.com/ci/content/story/1567194.html?ex_cid=OTC-RSS",
         "checked": true
       },
       {
-        "name": "The Indian Express",
-        "url": "https://indianexpress.com",
-        "checked": true
-      },
-      {
-        "name": "The News Minute",
-        "url": "https://thenewsminute.com",
+        "name": "The Hindu - Cricket",
+        "url": "https://www.thehindu.com/sport/cricket/ipl-2027-mini-auction-updates-in-goa-on-december-16-2026/article71821373.ece",
         "checked": true
       }
     ],
     "fact_checks": [
       {
-        "claim": "287 IndiGo flights cancelled on Dec 14 and ~51,264 passengers affected",
-        "confirmed_by": "Ministry of Civil Aviation (PIB) & The Indian Express"
+        "claim": "Liam Livingstone retires from IPL and signs multi-year deal with Karachi Kings",
+        "confirmed_by": "ESPNcricinfo"
       },
       {
-        "claim": "Global Microsoft Azure storage & configuration disruption; no evidence of cyberattack",
-        "confirmed_by": "The News Minute & The Indian Express"
+        "claim": "Ben Stokes bought by KKR for INR 14 crore at IPL auction",
+        "confirmed_by": "The Hindu - Cricket"
       }
     ]
   },
-  "caption": "51,000 Indians missed their flights—and for once, airport traffic wasn't the villain! 😭✈️\n\nMicrosoft's cloud took a nap, 287 IndiGo flights got cancelled, and now it's YOUR turn to vote:\n\nA) Trust the cloud again\nB) Carry samosas + book a train backup\nC) Check Microsoft status before packing\n\nDrop A, B, or C in the comments! 👇\n\n#IndiaNews #FunnyNews #IndiGo #MicrosoftOutage #DesiHumor #ReelsIndia #InteractiveReel",
   "scenes": [
     {
-      "tag": "WAIT WHAT?!",
-      "headline": "51,000 FLYERS.\nZERO TRAFFIC BLAME.",
-      "subtext": "For once, the highway wasn't the villain.",
-      "narration": "51,000 Indians got stranded at airports, and for once, you can't even blame city traffic!",
+      "tag": "SHORT PILL",
+      "headline": "LIVINGSTONE QUITS IPL!\nKARACHI CALLING?",
+      "subtext": "Massive shift in franchise cricket dynamics",
+      "narration": "Liam Livingstone has officially retired from the IPL, signing a multi-year deal with the Karachi Kings!",
       "visual": "alert_plane",
       "mood": "shock",
-      "sfx": "boing",
-      "accent": "#FF453A"
-    },
-    {
-      "tag": "CLOUD NAP MODE",
-      "headline": "AZURE WENT\n\"TRY AGAIN LATER\"",
-      "subtext": "Check-in screens froze right before rush hour.",
-      "narration": "Microsoft's cloud took a surprise nap, and airport check-in screens just stared back saying, server busy!",
-      "visual": "meme_pop",
-      "pop_lines": [
-        "CLOUD STATUS: TAKING A NAP",
-        "BOARDING PASS: 404 ERROR",
-        "LINE #47 CARDIO: UNLOCKED"
-      ],
-      "mood": "smirk",
-      "sfx": "pop",
-      "accent": "#FF9F0A"
-    },
-    {
-      "tag": "OOF SIZE: LARGE",
-      "headline": "FLIGHTS\nCANCELLED",
-      "subtext": "Neck pillows packed. Samosas eaten at the gate.",
-      "narration": "287 IndiGo flights got cancelled, while passengers stood in line with neck pillows and sad airport samosas.",
-      "visual": "counter",
-      "stat_target": 287,
+      "sfx": "whoosh",
+      "accent": "#FF453A",
+      "stat_target": 0,
       "stat_suffix": "",
-      "stat_label": "PLANES ON PAUSE",
-      "mood": "shock",
-      "sfx": "boing",
-      "accent": "#FF453A"
+      "stat_label": "",
+      "pop_lines": [
+        "RETIREMENT SHOCK",
+        "MULTI-YEAR DEAL",
+        "PSL BOUND"
+      ],
+      "poll_options": []
     },
     {
-      "tag": "THE EXCUSE",
-      "headline": "\"NOT A HACKER.\nJUST 1 BUG!\"",
-      "subtext": "Bro, one typo grounded 287 planes?!",
-      "narration": "Microsoft said, relax, no hackers—just one config bug. Bro, one tiny bug grounded 287 planes!",
+      "tag": "SHORT PILL",
+      "headline": "STOKES IS BACK!\nKKR SPLURGES 14 CRORE",
+      "subtext": "Mini-auction drama unfolds in Goa",
+      "narration": "Meanwhile, the IPL 2027 mini-auction in Goa saw Ben Stokes bagged by KKR for a massive fourteen crore rupees!",
+      "visual": "counter",
+      "mood": "smirk",
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 14,
+      "stat_suffix": " Cr",
+      "stat_label": "KKR BID",
+      "pop_lines": [
+        "BIG MONEY",
+        "GOA AUCTION",
+        "STOKES IN KKR"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "SHORT PILL",
+      "headline": "CSK GETS LUCK!\nPURSE BOOSTED",
+      "subtext": "Extra cash ready for new picks",
+      "narration": "Livingstone’s departure adds six crore right back into CSK's purse ahead of the 2027 auction frenzy.",
       "visual": "cloud_error",
+      "mood": "neutral",
+      "sfx": "pop",
+      "accent": "#FF453A",
+      "stat_target": 6,
+      "stat_suffix": " Cr",
+      "stat_label": "PURSE ADDED",
+      "pop_lines": [
+        "EXTRA CASH",
+        "CSK PURSE",
+        "SMART MOVES"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "SHORT PILL",
+      "headline": "DATES ARE LOCKED!\nMARCH 27 TO MAY 30",
+      "subtext": "IPL 2027 schedule finalized",
+      "narration": "Mark your calendars because the full tournament schedule for IPL 2027 is locked from March twenty-seventh to May thirtieth!",
+      "visual": "india_hubs",
       "mood": "laugh",
       "sfx": "whoosh",
-      "accent": "#00D4FF"
+      "accent": "#FF453A",
+      "stat_target": 2027,
+      "stat_suffix": "",
+      "stat_label": "SEASON",
+      "pop_lines": [
+        "SUMMER BLOCKBUSTER",
+        "TWO MONTHS",
+        "CRICKET FEVER"
+      ],
+      "poll_options": []
     },
     {
-      "tag": "YOUR VOTE!",
-      "headline": "NEXT TRIP\nSURVIVAL PLAN?",
-      "subtext": "Comment A, B, or C right now!",
-      "narration": "Quick poll before your next trip! Comment A, trust the cloud, B, pack samosas and a train ticket, or C, check Wi-Fi first!",
+      "tag": "SHORT PILL",
+      "headline": "WHAT'S YOUR TAKE?\nCAST YOUR VOTE",
+      "subtext": "Interactive poll for cricket fans",
+      "narration": "Who do you think won big in this auction shuffle? Vote in the comments below!",
       "visual": "interactive_poll",
-      "poll_options": [
-        { "key": "A", "label": "Trust the Cloud Again", "pct": 11 },
-        { "key": "B", "label": "Samosas + Train Backup", "pct": 66 },
-        { "key": "C", "label": "Check Wi-Fi Before Packing", "pct": 23 }
-      ],
       "mood": "question",
       "sfx": "ding",
-      "accent": "#BF5AF2"
+      "accent": "#FF453A",
+      "stat_target": 0,
+      "stat_suffix": "",
+      "stat_label": "",
+      "pop_lines": [
+        "VOTE NOW",
+        "JOIN THE DEBATE"
+      ],
+      "poll_options": [
+        {
+          "key": "A",
+          "label": "KKR got a steal with Stokes",
+          "pct": 45
+        },
+        {
+          "key": "B",
+          "label": "Livingstone made a mistake",
+          "pct": 35
+        },
+        {
+          "key": "C",
+          "label": "CSK will win the auction",
+          "pct": 20
+        }
+      ]
     }
   ]
 }

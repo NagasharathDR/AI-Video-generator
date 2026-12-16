@@ -107,7 +107,7 @@ def _call_gemini(prompt: str) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY not set")
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
@@ -142,11 +142,11 @@ def _call_groq(prompt: str) -> str:
     return _call_openai_compat("https://api.groq.com/openai/v1/chat/completions", api_key, model, prompt)
 
 
-def _call_openrouter_deepseek(prompt: str) -> str:
+def _call_openrouter_free(prompt: str) -> str:
     api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("OPENROUTER_API_KEY not set")
-    model = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat:free").strip()
+    model = os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free").strip()
     return _call_openai_compat(
         "https://openrouter.ai/api/v1/chat/completions",
         api_key,
@@ -167,7 +167,7 @@ def _call_deepseek_direct(prompt: str) -> str:
 PROVIDERS = [
     ("Gemini Free", _call_gemini),
     ("Groq Free", _call_groq),
-    ("OpenRouter DeepSeek Free", _call_openrouter_deepseek),
+    ("OpenRouter Free", _call_openrouter_free),
     ("DeepSeek Direct", _call_deepseek_direct),
 ]
 
