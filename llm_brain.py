@@ -10,7 +10,12 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
+from audio_engine import LANGUAGE_VOICES, normalize_language
+
 ALLOWED_VISUALS = (
+    "cricket_ipl",
+    "geo_globe",
+    "economy_chart",
     "alert_plane",
     "cloud_error",
     "counter",
@@ -23,20 +28,30 @@ ALLOWED_VISUALS = (
 ALLOWED_MOODS = ("shock", "smirk", "laugh", "alert", "question", "neutral")
 ALLOWED_SFX = ("boing", "pop", "whoosh", "ding")
 
-SYSTEM_PROMPT = """You are a viral short-form video producer for an Indian Instagram Reels / YouTube Shorts / Facebook Reels channel.
+LANGUAGE_LABELS = {
+    "en": "English (natural conversational Indian English)",
+    "hi": "Hindi (natural spoken Hindi, written in Devanagari script)",
+    "kn": "Kannada (natural spoken Kannada, written in Kannada script)",
+    "ta": "Tamil (natural spoken Tamil, written in Tamil script)",
+    "te": "Telugu (natural spoken Telugu, written in Telugu script)",
+}
+
+SYSTEM_PROMPT = """You are a lively human short-form news producer for an Indian Instagram Reels / YouTube Shorts / Facebook Reels channel.
 You ALWAYS write strictly grounded stories based ONLY on the provided corroborated news sources. Never invent fake numbers, URLs, or facts.
 
 Return ONLY valid JSON matching this exact schema:
 {
-  "title": "Short title",
-  "category": "India | Geopolitics | Cricket/IPL",
-  "date_label": "DEC 16, 2026 • INDIA BRIEF",
+  "title": "Short digest title",
+  "story_titles": ["Exact Headline 1", "Exact Headline 2", "Exact Headline 3"],
+  "category": "Digest | India | Geopolitics | Cricket/IPL",
+  "language": "en | hi | kn | ta | te",
+  "voice_mode": "dual_host | single_host",
+  "date_label": "DEC 16, 2026 • TOP 3 NEWS",
   "handle": "@dailyindiabrief",
   "presenter": "fox",
-  "desk_label": "COMEDY DESK",
-  "voice": "en-IN-PrabhatNeural",
-  "rate": "+12%",
-  "caption": "Engaging caption + poll/question + hashtags",
+  "desk_label": "INDIA DESK",
+  "rate": "+5%",
+  "caption": "Engaging caption + poll question + hashtags",
   "verification": {
     "verified": true,
     "verified_at": "<ISO-8601 UTC timestamp>",
@@ -45,16 +60,17 @@ Return ONLY valid JSON matching this exact schema:
       {"name": "Outlet Name", "url": "https://exact-url-from-input", "checked": true}
     ],
     "fact_checks": [
-      {"claim": "Specific fact stated in narration", "confirmed_by": "Outlet 1 & Outlet 2"}
+      {"claim": "Specific verified fact from Story 1", "confirmed_by": "Outlet 1 & Outlet 2"}
     ]
   },
   "scenes": [
     {
       "tag": "SHORT PILL",
-      "headline": "UPPERCASE\\n2-LINE HOOK",
+      "headline": "BOLD 2-LINE\\nHEADLINE",
       "subtext": "Crisp 1-line detail",
-      "narration": "15-20 word spoken sentence for this scene.",
-      "visual": "alert_plane | cloud_error | counter | india_hubs | check_takeoff | meme_pop | interactive_poll | question_cta",
+      "narration": "Natural conversational spoken sentence (14-20 words, sounds like a real human host).",
+      "host": 0,
+      "visual": "cricket_ipl | geo_globe | economy_chart | alert_plane | cloud_error | counter | india_hubs | check_takeoff | meme_pop | interactive_poll | question_cta",
       "mood": "shock | smirk | laugh | alert | question | neutral",
       "sfx": "boing | pop | whoosh | ding",
       "accent": "#FF453A",
@@ -63,20 +79,20 @@ Return ONLY valid JSON matching this exact schema:
       "stat_label": "OPTIONAL FOR counter VISUAL",
       "pop_lines": ["LINE 1", "LINE 2", "LINE 3"],
       "poll_options": [
-        {"key": "A", "label": "Option A", "pct": 25},
-        {"key": "B", "label": "Option B", "pct": 55},
-        {"key": "C", "label": "Option C", "pct": 20}
+        {"key": "1", "label": "Story 1", "pct": 42},
+        {"key": "2", "label": "Story 2", "pct": 35},
+        {"key": "3", "label": "Story 3", "pct": 23}
       ]
     }
   ]
 }
 
 Rules:
-- Create 5 crisp scenes (~30-42s total).
-- Start with an attention-grabbing hook in Scene 1 (no 'Hello guys').
-- End Scene 5 with an 'interactive_poll' visual so viewers vote A, B, or C in comments!
+- Keep the ENTIRE video in ONE consistent target language (never mix two languages inside the same video).
+- Write warm, natural, human-sounding spoken lines (no stiff robotic phrasing). Alternate "host": 0 and "host": 1 across stories in dual_host mode.
+- For a 3-story or 4-story digest: Scene 1 is a fast 1-sentence hook ("Three big stories breaking right now..."), Scenes 2..N cover each story with distinct visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' for business/markets, 'counter' for big numbers), and the final scene ends with an 'interactive_poll' asking viewers which story surprised them most!
 - For political or geopolitical disputes, attribute claims neutrally to the sides/outlets reported.
-- Verification MUST include at least 2 distinct source domains copied directly from the input candidate's sources.
+- Include verified sources (>=2 distinct source domains) and at least one explicit 'fact_checks' entry per covered story.
 """
 
 
@@ -188,50 +204,85 @@ def call_free_llm_json(prompt: str) -> Tuple[dict, str]:
     raise LLMError("All LLM providers failed: " + " | ".join(errors))
 
 
-def _sanitize_story(story: dict, handle: str, chosen_candidate: dict | None = None) -> dict:
-    """Normalize visual/mood/sfx fields and ensure fresh verification metadata."""
+def _sanitize_story(
+    story: dict,
+    handle: str,
+    chosen_candidates: List[dict] | None = None,
+    language: str | None = None,
+    voice_mode: str | None = None,
+) -> dict:
+    """Normalize visual/mood/sfx fields, language, voices, and verification metadata."""
+    lang = normalize_language(language or story.get("language", "en"))
+    pair = LANGUAGE_VOICES.get(lang, LANGUAGE_VOICES["en"])
+    story["language"] = lang
+    story["voice_mode"] = voice_mode or story.get("voice_mode", "dual_host")
     story["handle"] = handle
     story.setdefault("presenter", "fox")
-    story.setdefault("voice", "en-IN-PrabhatNeural")
-    story.setdefault("rate", "+12%")
+    story["voice"] = pair[1]
+    story.setdefault("rate", "+5%")
     now_iso = datetime.now(timezone.utc).isoformat()
+
+    cands = chosen_candidates or []
+    if not story.get("story_titles"):
+        story["story_titles"] = [c["headline"] for c in cands[:3]] if cands else [story.get("title", "")]
 
     ver = story.setdefault("verification", {})
     ver["verified"] = True
     ver["verified_at"] = now_iso
-    if chosen_candidate and len(ver.get("sources", [])) < 2:
-        ver["sources"] = [
-            {"name": s["source"], "url": s["link"], "checked": True}
-            for s in chosen_candidate.get("sources", [])[:3]
-        ]
-    if not ver.get("fact_checks") and chosen_candidate:
+    if cands and len(ver.get("sources", [])) < 2:
+        merged_sources = []
+        for c in cands:
+            for s in c.get("sources", []):
+                merged_sources.append({"name": s["source"], "url": s["link"], "checked": True})
+        ver["sources"] = merged_sources[:5]
+    if not ver.get("fact_checks") and cands:
         ver["fact_checks"] = [
             {
-                "claim": chosen_candidate["headline"],
-                "confirmed_by": " & ".join(s["source"] for s in chosen_candidate.get("sources", [])[:2]),
+                "claim": c["headline"],
+                "confirmed_by": " & ".join(s["source"] for s in c.get("sources", [])[:2]),
             }
+            for c in cands[:3]
         ]
 
-    for sc in story.get("scenes", []):
+    for idx, sc in enumerate(story.get("scenes", [])):
         if sc.get("visual") not in ALLOWED_VISUALS:
-            sc["visual"] = "meme_pop"
+            sc["visual"] = "economy_chart"
         if sc.get("mood") not in ALLOWED_MOODS:
             sc["mood"] = "neutral"
         if sc.get("sfx") not in ALLOWED_SFX:
             sc["sfx"] = "whoosh"
         if not str(sc.get("accent", "")).startswith("#"):
             sc["accent"] = "#00D4FF"
+        sc.setdefault("host", idx % 2)
     return story
+
+
+def detect_language_from_text(text: str) -> str | None:
+    low = text.lower()
+    for alias, code in (
+        ("hindi", "hi"),
+        ("kannada", "kn"),
+        ("tamil", "ta"),
+        ("telugu", "te"),
+        ("english", "en"),
+    ):
+        if alias in low:
+            return code
+    return None
 
 
 def pick_and_write_story(
     candidates_payload: dict,
-    style: str = "funny interactive",
+    style: str = "lively conversational broadcast",
     handle: str = "@dailyindiabrief",
     category_hint: str | None = None,
     skip_titles: List[str] | None = None,
+    language: str = "en",
+    story_count: int = 3,
+    voice_mode: str = "dual_host",
 ) -> Tuple[dict, str]:
-    """Select the highest-weight non-repeating story and write story.json."""
+    """Select the top 3-4 (or 1) non-repeating stories and write story.json in one language."""
+    lang = normalize_language(language)
     stories = candidates_payload.get("corroborated_stories", [])
     skip_set = {t.lower().strip() for t in (skip_titles or [])}
     filtered = [s for s in stories if s["headline"].lower().strip() not in skip_set]
@@ -244,19 +295,32 @@ def pick_and_write_story(
     if not filtered:
         raise LLMError("No corroborated non-repeating news candidates available.")
 
-    top_pool = filtered[:6]
+    top_pool = filtered[:10]
+    count = max(1, min(4, story_count))
     today_label = datetime.now().strftime("%b %d, %Y").upper()
+    lang_desc = LANGUAGE_LABELS.get(lang, LANGUAGE_LABELS["en"])
     prompt = (
         f"Today's date label prefix: {today_label}\n"
+        f"Target WHOLE-VIDEO Language: {lang_desc} (language code: {lang})\n"
+        f"Voice Mode: {voice_mode}\n"
+        f"Number of stories to cover in this single Reel: {count}\n"
         f"Channel handle: {handle}\n"
         f"Requested tone/style: {style}\n"
-        f"Category preference: {category_hint or 'Single highest-weight attention-grabbing story across India, Geopolitics, IPL, or India Cricket'}\n\n"
-        f"Pick the SINGLE best, highest-weight, most attention-grabbing story from this verified pool and write the complete Reel JSON:\n"
+        f"Category preference: {category_hint or 'Top attention-grabbing stories across India, Geopolitics, IPL, and India Cricket'}\n\n"
+        f"Select the TOP {count} distinct, highest-weight, non-repeating stories from this verified pool and write the complete Reel JSON:\n"
         f"{json.dumps(top_pool, indent=2, ensure_ascii=False)}"
     )
     story, provider = call_free_llm_json(prompt)
-    matched = next((c for c in top_pool if c["headline"].lower()[:25] in story.get("title", "").lower()), top_pool[0])
-    return _sanitize_story(story, handle=handle, chosen_candidate=matched), provider
+    return (
+        _sanitize_story(
+            story,
+            handle=handle,
+            chosen_candidates=top_pool[:count],
+            language=lang,
+            voice_mode=voice_mode,
+        ),
+        provider,
+    )
 
 
 def revise_story(
@@ -265,18 +329,39 @@ def revise_story(
     candidates_payload: dict,
     handle: str = "@dailyindiabrief",
 ) -> Tuple[dict, str]:
-    """Revise the current story based on Telegram user chat feedback."""
-    top_pool = candidates_payload.get("corroborated_stories", [])[:6]
+    """Revise the current story or switch the whole video language from Telegram feedback."""
+    top_pool = candidates_payload.get("corroborated_stories", [])[:8]
     recheck = candidates_payload.get("topic_recheck_results", [])
+    detected_lang = detect_language_from_text(instruction)
+    target_lang = detected_lang or normalize_language(current_story.get("language", "en"))
+    lang_desc = LANGUAGE_LABELS.get(target_lang, LANGUAGE_LABELS["en"])
+    voice_mode = current_story.get("voice_mode", "dual_host")
+    low = instruction.lower()
+    if "single host" in low or "one voice" in low:
+        voice_mode = "single_host"
+    elif "dual host" in low or "two voices" in low:
+        voice_mode = "dual_host"
+
     prompt = (
         f"User Telegram feedback: {instruction!r}\n"
+        f"Target WHOLE-VIDEO Language: {lang_desc} (language code: {target_lang})\n"
+        f"Voice Mode: {voice_mode}\n"
         f"Channel handle: {handle}\n\n"
         f"Current story JSON:\n{json.dumps(current_story, indent=2, ensure_ascii=False)}\n\n"
         f"Fresh topic re-check snippets (if user asked to re-check facts/players/prices):\n"
         f"{json.dumps(recheck, indent=2, ensure_ascii=False)}\n\n"
-        f"Available verified news candidates (use if user asked for next/different news or category):\n"
+        f"Available verified news candidates (use if user asked for next/different news, more stories, or category):\n"
         f"{json.dumps(top_pool, indent=2, ensure_ascii=False)}\n\n"
-        f"Apply the user's instruction faithfully and return the complete updated story JSON."
+        f"Apply the user's instruction faithfully. Keep the ENTIRE video in {lang_desc} with zero language mixing, and return the complete updated story JSON."
     )
     revised, provider = call_free_llm_json(prompt)
-    return _sanitize_story(revised, handle=handle), provider
+    return (
+        _sanitize_story(
+            revised,
+            handle=handle,
+            chosen_candidates=top_pool[:3],
+            language=target_lang,
+            voice_mode=voice_mode,
+        ),
+        provider,
+    )

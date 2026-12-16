@@ -67,8 +67,12 @@ def verify_story(story: dict, max_age_hours: int = 36, allow_stale: bool = False
         raise VerificationError("Sources must come from at least 2 distinct domains/outlets.")
 
     fact_checks = ver.get("fact_checks", [])
-    if not isinstance(fact_checks, list) or len(fact_checks) < 1:
-        raise VerificationError("Include at least 1 explicit 'verification.fact_checks' entry confirming key facts/numbers.")
+    story_titles = story.get("story_titles", [])
+    min_facts = min(len(story_titles), 3) if isinstance(story_titles, list) and len(story_titles) >= 2 else 1
+    if not isinstance(fact_checks, list) or len(fact_checks) < min_facts:
+        raise VerificationError(
+            f"Include at least {min_facts} explicit 'verification.fact_checks' entries confirming covered stories."
+        )
 
     lines.append("")
     lines.append("VERIFIED FACTS:")

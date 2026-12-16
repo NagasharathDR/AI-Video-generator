@@ -14,6 +14,7 @@ def render_fox_anchor(
     accent: Tuple[int, int, int],
     mood: str = "neutral",
     desk_label: str = "INDIA DESK",
+    host_variant: int = 0,
     size: Tuple[int, int] = (320, 260),
     font_small: ImageFont.FreeTypeFont | None = None,
 ) -> Image.Image:
@@ -28,12 +29,18 @@ def render_fox_anchor(
     bob_y = int(math.sin(t * 3.0) * 4 - talk_energy * abs(math.sin(t * 11.0)) * 8)
     head_shift_x = int(math.sin(t * 2.2) * 4 * (0.3 + 0.7 * talk_energy))
 
-    # Colors
-    fur_orange = (255, 122, 47, 255)
-    fur_dark = (224, 92, 24, 255)
+    # Colors (Host 0 = Classic Orange Fox, Host 1 = Co-Host Golden Fox with glasses)
+    if host_variant % 2 == 1:
+        fur_orange = (245, 166, 66, 255)
+        fur_dark = (206, 124, 34, 255)
+        suit_navy = (48, 32, 74, 255)
+        suit_edge = (96, 68, 138, 255)
+    else:
+        fur_orange = (255, 122, 47, 255)
+        fur_dark = (224, 92, 24, 255)
+        suit_navy = (28, 38, 62, 255)
+        suit_edge = (54, 70, 108, 255)
     cream = (255, 243, 226, 255)
-    suit_navy = (28, 38, 62, 255)
-    suit_edge = (54, 70, 108, 255)
     dark_ink = (22, 26, 38, 255)
 
     # Subtle studio glow behind anchor
@@ -105,6 +112,13 @@ def render_fox_anchor(
             d.arc([ex - 24, brow_y - 14, ex + 24, brow_y + 10], start=190, end=350, fill=dark_ink, width=8)
         else:
             d.arc([ex - 24, brow_y - 8, ex + 24, brow_y + 14], start=195, end=345, fill=dark_ink, width=7)
+
+    # Stylish round studio glasses for Co-Host B
+    if host_variant % 2 == 1:
+        for side in (-1, 1):
+            gx = hx + side * 52
+            d.ellipse([gx - 34, eye_y - 34, gx + 34, eye_y + 34], outline=(235, 240, 255, 235), width=6)
+        d.line([(hx - 18, eye_y - 4), (hx + 18, eye_y - 4)], fill=(235, 240, 255, 235), width=6)
 
     # Comedy sweat drop on shock
     if mood == "shock":

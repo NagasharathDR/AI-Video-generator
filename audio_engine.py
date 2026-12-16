@@ -18,6 +18,45 @@ import numpy as np
 
 SAMPLE_RATE = 44100
 
+LANGUAGE_VOICES = {
+    "en": ("en-US-AndrewMultilingualNeural", "en-IN-NeerjaExpressiveNeural"),
+    "hi": ("hi-IN-MadhurNeural", "hi-IN-SwaraNeural"),
+    "kn": ("kn-IN-GaganNeural", "kn-IN-SapnaNeural"),
+    "ta": ("ta-IN-ValluvarNeural", "ta-IN-PallaviNeural"),
+    "te": ("te-IN-MohanNeural", "te-IN-ShrutiNeural"),
+}
+
+LANGUAGE_ALIASES = {
+    "en": "en", "english": "en",
+    "hi": "hi", "hindi": "hi",
+    "kn": "kn", "kannada": "kn",
+    "ta": "ta", "tamil": "ta",
+    "te": "te", "telugu": "te",
+}
+
+
+def normalize_language(lang: str | None) -> str:
+    return LANGUAGE_ALIASES.get((lang or "en").strip().lower(), "en")
+
+
+def resolve_scene_voice(story: dict, scene: dict, scene_idx: int) -> tuple[str, str, str]:
+    """Resolve (voice, rate, pitch) for a scene, keeping the whole video in one language."""
+    lang = normalize_language(story.get("language", "en"))
+    pair = LANGUAGE_VOICES.get(lang, LANGUAGE_VOICES["en"])
+    voice_mode = story.get("voice_mode", "dual_host")
+
+    if scene.get("voice"):
+        voice = str(scene["voice"])
+    elif voice_mode == "dual_host":
+        host_idx = int(scene.get("host", scene_idx % 2)) % 2
+        voice = pair[host_idx]
+    else:
+        voice = str(story.get("voice") or pair[1])
+
+    rate = str(scene.get("rate") or story.get("rate") or "+5%")
+    pitch = str(scene.get("pitch") or ("+2Hz" if scene_idx == 0 else "+0Hz"))
+    return voice, rate, pitch
+
 
 @dataclass
 class WordTiming:
@@ -60,10 +99,13 @@ async def _synthesize_scene(
     voice: str,
     rate: str,
     mp3_path: Path,
+    pitch: str = "+0Hz",
+    language: str = "en",
 ) -> List[WordTiming]:
-    """Synthesize a single scene's narration with retries, voice fallbacks, and offline backup."""
+    """Synthesize a single scene's narration with retries, same-language fallbacks, and offline backup."""
+    lang_pair = LANGUAGE_VOICES.get(normalize_language(language), LANGUAGE_VOICES["en"])
     voice_candidates = []
-    for v in (voice, "en-IN-NeerjaNeural", "en-US-AndrewNeural"):
+    for v in (voice, lang_pair[1], lang_pair[0], "en-IN-NeerjaNeural"):
         if v and v not in voice_candidates:
             voice_candidates.append(v)
 
@@ -71,7 +113,9 @@ async def _synthesize_scene(
     for v in voice_candidates:
         for attempt in range(2):
             try:
-                communicate = edge_tts.Communicate(text, voice=v, rate=rate, boundary="WordBoundary")
+                communicate = edge_tts.Communicate(
+                    text, voice=v, rate=rate, pitch=pitch, boundary="WordBoundary"
+                )
                 words: List[WordTiming] = []
                 audio_bytes = bytearray()
                 async for chunk in communicate.stream():
@@ -84,6 +128,14 @@ async def _synthesize_scene(
                         words.append(WordTiming(text=chunk["text"], start=offset_s, end=offset_s + max(dur_s, 0.08)))
                 if audio_bytes:
                     mp3_path.write_bytes(bytes(audio_bytes))
+                    # Fallback if a specific regional voice didn't emit WordBoundary events
+                    if not words:
+                        pcm_tmp = _mp3_to_pcm_mono(mp3_path)
+                        dur = len(pcm_tmp) / SAMPLE_RATE
+                        toks = text.split()
+                        if toks:
+                            step = dur / len(toks)
+                            words = [WordTiming(text=tok, start=k * step, end=(k + 1) * step) for k, tok in enumerate(toks)]
                     return words
             except Exception as exc:
                 last_exc = exc
@@ -161,23 +213,39 @@ def _make_ding(duration: float = 0.42) -> np.ndarray:
 
 
 def _make_ambient_bed(total_seconds: float) -> np.ndarray:
-    """Generate a very gentle, non-intrusive modern newsroom pulse bed."""
+    """Generate a warm, modern 4-chord newsroom rhythm bed at low background level."""
     n = int(math.ceil(total_seconds * SAMPLE_RATE))
     t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
-    # Warm low pad (A2 + E3 + B3) with gentle 120 BPM subtle pulse
-    pad = (
-        0.45 * np.sin(2.0 * np.pi * 110.0 * t)
-        + 0.30 * np.sin(2.0 * np.pi * 164.81 * t)
-        + 0.20 * np.sin(2.0 * np.pi * 246.94 * t)
-    )
-    pulse = 0.65 + 0.35 * np.sin(2.0 * np.pi * 2.0 * t)
-    # Fade in/out
+
+    # 2-second alternating chord progression (Am -> F -> C -> G)
+    chords = [
+        (110.0, 164.81, 261.63),
+        (87.31, 174.61, 261.63),
+        (130.81, 196.00, 329.63),
+        (98.00, 196.00, 293.66),
+    ]
+    pad = np.zeros(n, dtype=np.float32)
+    chord_len = 2.0
+    idx = (t / chord_len).astype(np.int32) % len(chords)
+    for c_i, (f1, f2, f3) in enumerate(chords):
+        mask = (idx == c_i).astype(np.float32)
+        pad += mask * (
+            0.45 * np.sin(2.0 * np.pi * f1 * t)
+            + 0.30 * np.sin(2.0 * np.pi * f2 * t)
+            + 0.22 * np.sin(2.0 * np.pi * f3 * t)
+        )
+
+    # Gentle 120 BPM rhythmic pulse + subtle soft tick
+    beat_phase = (t * 2.0) % 1.0
+    pulse = 0.62 + 0.38 * np.exp(-beat_phase * 4.5)
+    tick = np.exp(-beat_phase * 55.0) * np.sin(2.0 * np.pi * 1200.0 * t) * 0.14
+
     fade_len = min(int(0.6 * SAMPLE_RATE), n // 4)
     env = np.ones(n, dtype=np.float32)
     if fade_len > 0:
         env[:fade_len] = np.linspace(0.0, 1.0, fade_len)
         env[-fade_len:] = np.linspace(1.0, 0.0, fade_len)
-    return (pad * pulse * env * 0.032).astype(np.float32)
+    return ((pad * pulse + tick) * env * 0.028).astype(np.float32)
 
 
 def _write_wav(wav_path: Path, samples: np.ndarray) -> None:
@@ -222,12 +290,16 @@ def build_audio_track(
     work_dir: Path,
     fps: int = 30,
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    story: Optional[dict] = None,
 ) -> tuple[Path, float, List[SceneAudio], List[float]]:
     """Synthesize all scenes, mix voiceover + SFX + ambient bed, and return timings."""
     work_dir.mkdir(parents=True, exist_ok=True)
-    lead_in = 0.25
-    gap_between = 0.22
-    tail_out = 0.60
+    lead_in = 0.20
+    gap_between = 0.18
+    tail_out = 0.55
+
+    story_cfg = story or {"voice": voice, "rate": rate, "language": "en", "voice_mode": "single_host"}
+    lang = normalize_language(story_cfg.get("language", "en"))
 
     scene_pcms: List[np.ndarray] = []
     scene_words_local: List[List[WordTiming]] = []
@@ -238,9 +310,17 @@ def build_audio_track(
             if progress_cb:
                 progress_cb(i + 1, total)
             mp3_path = work_dir / f"scene_{i:02d}.mp3"
-            words = await _synthesize_scene(sc["narration"], voice, rate, mp3_path)
+            sc_voice, sc_rate, sc_pitch = resolve_scene_voice(story_cfg, sc, i)
+            words = await _synthesize_scene(
+                sc["narration"],
+                sc_voice,
+                sc_rate,
+                mp3_path,
+                pitch=sc_pitch,
+                language=lang,
+            )
             scene_words_local.append(words)
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.25)
 
     asyncio.run(_run_all())
 

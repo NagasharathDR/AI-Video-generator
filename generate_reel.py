@@ -41,9 +41,10 @@ def main() -> None:
 
     wav_path, total_duration, scene_audios, voice_env = build_audio_track(
         scenes=story["scenes"],
-        voice=story.get("voice", "en-IN-PrabhatNeural"),
-        rate=story.get("rate", "+8%"),
+        voice=story.get("voice", "en-IN-NeerjaExpressiveNeural"),
+        rate=story.get("rate", "+5%"),
         work_dir=work_dir,
+        story=story,
     )
 
     preview_dir = out_mp4.parent if args.previews else None

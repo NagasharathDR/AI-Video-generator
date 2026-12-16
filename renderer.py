@@ -12,7 +12,8 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from audio_engine import SceneAudio, WordTiming
+from ass_captions import build_ass_file
+from audio_engine import SceneAudio, WordTiming, normalize_language
 from character import render_fox_anchor
 
 WIDTH = 1080
@@ -290,6 +291,66 @@ def _draw_visual(
             if fill_p > 0.05:
                 draw.text((x0 + card_w - 24, y0 + row_h // 2), f"{int(pct * fill_p)}%", font=fonts["small_bold"], fill=(255, 214, 10, 255), anchor="rm")
 
+    elif visual == "cricket_ipl":
+        # Animated cricket bat swing + spinning red leather ball + gold rupee coins
+        swing = math.sin(t_scene * 5.0) * 10
+        # Bat handle & blade
+        bx, by = cx - 32, cy + 10 + int(swing * 0.4)
+        draw.line([(bx - 40, by - 58), (bx - 12, by - 20)], fill=(210, 180, 140, 255), width=12)
+        blade = [(bx - 22, by - 24), (bx + 2, by - 36), (bx + 36, by + 48), (bx + 6, by + 62)]
+        draw.polygon(blade, fill=(242, 204, 143, 255), outline=(180, 130, 70, 255))
+        # Spinning cricket ball
+        ball_x = cx + 48 + int(math.cos(t_scene * 4.5) * 16)
+        ball_y = cy - 26 + int(math.sin(t_scene * 4.5) * 14)
+        draw.ellipse([ball_x - 32, ball_y - 32, ball_x + 32, ball_y + 32], fill=(215, 38, 56, 255), outline=(255, 255, 255, 190), width=3)
+        draw.arc([ball_x - 22, ball_y - 22, ball_x + 22, ball_y + 22], start=25, end=155, fill=(255, 240, 220, 230), width=4)
+        # Floating gold coin accents
+        for ci, (dx, dy) in enumerate([(-74, 34), (82, -62), (78, 46)]):
+            cy_off = int(math.sin(t_scene * 3.8 + ci * 1.4) * 8)
+            draw.ellipse([cx + dx - 18, cy + dy + cy_off - 18, cx + dx + 18, cy + dy + cy_off + 18], fill=(255, 214, 10, 240), outline=(255, 255, 255, 180), width=2)
+            draw.text((cx + dx, cy + dy + cy_off), "Rs", font=fonts["small_bold"], fill=(20, 24, 36, 255), anchor="mm")
+
+    elif visual == "geo_globe":
+        # Animated rotating wireframe globe + pulsing signal arc
+        gr = 86
+        draw.ellipse([cx - gr, cy - gr, cx + gr, cy + gr], fill=(16, 36, 68, 220), outline=(*accent, 235), width=4)
+        # Latitude lines
+        for lat in (-42, 0, 42):
+            half_w = int(math.sqrt(max(0, gr * gr - lat * lat)))
+            draw.line([(cx - half_w, cy + lat), (cx + half_w, cy + lat)], fill=(*accent, 110), width=2)
+        # Animated rotating meridian
+        merid_w = max(8, int(abs(math.cos(t_scene * 1.6)) * gr))
+        draw.ellipse([cx - merid_w, cy - gr, cx + merid_w, cy + gr], outline=(*accent, 150), width=3)
+        # Sweeping geopolitical route arc + moving gold packet
+        p_a = (cx - 46, cy + 16)
+        p_b = (cx + 48, cy - 26)
+        draw.arc([p_a[0], p_b[1] - 28, p_b[0], p_a[1] + 18], start=195, end=345, fill=(255, 214, 10, 210), width=4)
+        frac = (t_scene * 0.9) % 1.0
+        px = int(p_a[0] + (p_b[0] - p_a[0]) * frac)
+        py = int(p_a[1] + (p_b[1] - p_a[1]) * frac - math.sin(math.pi * frac) * 28)
+        draw.ellipse([px - 7, py - 7, px + 7, py + 7], fill=(255, 255, 255, 255))
+        for px0, py0 in (p_a, p_b):
+            draw.ellipse([px0 - 9, py0 - 9, px0 + 9, py0 + 9], fill=(*accent, 255), outline=(255, 255, 255, 230), width=2)
+
+    elif visual == "economy_chart":
+        # Animated rising/pulsing 5-bar chart + glowing trend line
+        heights = [46, 74, 58, 98, 128]
+        bar_w = 24
+        gap = 14
+        base_y = cy + 68
+        start_x = cx - ((len(heights) * bar_w + (len(heights) - 1) * gap) // 2)
+        grow = _ease_out_cubic(min(1.0, t_scene / 0.7))
+        pts = []
+        for bi, h in enumerate(heights):
+            bh = int((h + math.sin(t_scene * 4.0 + bi) * 5) * grow)
+            bx0 = start_x + bi * (bar_w + gap)
+            draw.rounded_rectangle([bx0, base_y - bh, bx0 + bar_w, base_y], radius=6, fill=(*accent, 215))
+            pts.append((bx0 + bar_w // 2, base_y - bh - 12))
+        if len(pts) >= 2:
+            draw.line(pts, fill=(255, 214, 10, 245), width=5)
+            lx, ly = pts[-1]
+            draw.polygon([(lx + 10, ly - 10), (lx - 8, ly - 8), (lx + 6, ly + 8)], fill=(255, 214, 10, 255))
+
     else:
         # question_cta / generic badge
         scale_r = int(70 + 6 * pulse)
@@ -398,8 +459,15 @@ def render_video(
     scenes = story["scenes"]
     total_frames = int(math.ceil(total_duration * FPS))
 
+    ass_rel = Path("_work") / "captions.ass"
+    ass_path = out_mp4.parent / ass_rel
+    lang = normalize_language(story.get("language", "en"))
+    use_ass_headlines = lang != "en"
+    build_ass_file(story, scene_audios, ass_path, use_ass_headlines=use_ass_headlines)
+
     ffmpeg_exe = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    ass_filter = f"ass={ass_rel.as_posix()}"
 
     cmd = [
         ffmpeg_exe,
@@ -418,6 +486,8 @@ def render_video(
         "-",
         "-i",
         str(mixed_wav),
+        "-vf",
+        ass_filter,
         "-c:v",
         "libx264",
         "-preset",
@@ -436,7 +506,10 @@ def render_video(
         str(out_mp4),
     ]
 
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    ffmpeg_log = out_mp4.parent / "_work" / "ffmpeg.log"
+    ffmpeg_log.parent.mkdir(parents=True, exist_ok=True)
+    log_fh = ffmpeg_log.open("wb")
+    proc = subprocess.Popen(cmd, cwd=str(out_mp4.parent), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log_fh)
     assert proc.stdin is not None
 
     preview_targets = {int(total_frames * 0.08), int(total_frames * 0.45), int(total_frames * 0.88)}
@@ -448,6 +521,16 @@ def render_video(
     presenter = story.get("presenter", "fox")
     desk_label = story.get("desk_label", "INDIA DESK")
     has_presenter = presenter != "none"
+    voice_mode = story.get("voice_mode", "dual_host")
+    ticker_text = story.get("ticker") or "  •  ".join(
+        sc.get("headline", "").replace("\n", " ") for sc in scenes if sc.get("headline")
+    )
+    # Precompute drifting studio particle seeds
+    rng_p = np.random.default_rng(7)
+    particles = [
+        (float(rng_p.uniform(60, WIDTH - 60)), float(rng_p.uniform(0, HEIGHT)), float(rng_p.uniform(45, 110)), int(rng_p.uniform(4, 11)))
+        for _ in range(16)
+    ]
 
     for frame_idx in range(total_frames):
         t = frame_idx / FPS
@@ -466,21 +549,45 @@ def render_video(
 
         # Use cached glowing background per accent color
         if accent not in bg_cache:
-            glow = np.array(accent, dtype=np.float32)[None, None, :] * 0.24 * radial_mask
+            glow = np.array(accent, dtype=np.float32)[None, None, :] * 0.28 * radial_mask
             bg_rgb = np.clip(base_bg + glow, 0, 255).astype(np.uint8)
             bg_cache[accent] = Image.fromarray(bg_rgb, mode="RGB").convert("RGBA")
         frame = bg_cache[accent].copy()
         overlay = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
 
+        # Sweeping broadcast spotlight beams & drifting ambient particles
+        beam_shift = int(math.sin(t * 0.85) * 140)
+        draw.polygon([(220 + beam_shift, 0), (460 + beam_shift, 0), (880, 1280), (540, 1280)], fill=(*accent, 14))
+        for px_0, py_0, speed, pr in particles:
+            py_cur = int((py_0 - t * speed) % HEIGHT)
+            px_cur = int(px_0 + math.sin(t * 1.4 + py_0 * 0.01) * 14)
+            draw.ellipse([px_cur - pr, py_cur - pr, px_cur + pr, py_cur + pr], fill=(*accent, 52))
+
         # Top progress bar
         prog_ratio = min(1.0, t / max(0.1, total_duration))
         draw.rectangle([72, 74, WIDTH - 72, 84], fill=(255, 255, 255, 40))
         draw.rectangle([72, 74, 72 + int((WIDTH - 144) * prog_ratio), 84], fill=(*accent, 240))
 
-        # Header pill
-        draw.rounded_rectangle([72, 110, 560, 164], radius=27, fill=(255, 255, 255, 22), outline=(255, 255, 255, 45), width=2)
-        draw.text((316, 137), date_label, font=fonts["header"], fill=(225, 232, 245, 240), anchor="mm")
+        # Header pill + Story Stepper (1 · 2 · 3 · ...)
+        draw.rounded_rectangle([72, 110, 620, 164], radius=27, fill=(14, 20, 38, 220), outline=(*accent, 120), width=2)
+        draw.ellipse([96, 127, 116, 147], fill=(239, 68, 68, 240))
+        if not use_ass_headlines:
+            draw.text((362, 137), date_label, font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
+        else:
+            draw.text((362, 137), f"{lang.upper()} BRIEF", font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
+
+        # Story stepper dots on top right
+        n_scenes = len(scenes)
+        if 2 <= n_scenes <= 6:
+            step_x = WIDTH - 72 - (n_scenes * 48)
+            for s_i in range(n_scenes):
+                sx0 = step_x + s_i * 48
+                is_cur = s_i == sa.index
+                fill_c = (*accent, 245) if is_cur else (255, 255, 255, 36)
+                txt_c = (12, 16, 28, 255) if is_cur else (210, 220, 240, 200)
+                draw.ellipse([sx0, 117, sx0 + 40, 157], fill=fill_c)
+                draw.text((sx0 + 20, 137), str(s_i + 1), font=fonts["small_bold"], fill=txt_c, anchor="mm")
 
         # Main glass card (animated vertical slide)
         slide_y = int((1.0 - enter) * 44)
@@ -489,19 +596,19 @@ def render_video(
         draw.rounded_rectangle(
             [68, card_top, WIDTH - 68, card_bot],
             radius=42,
-            fill=(17, 24, 42, 215),
-            outline=(*accent, 140),
-            width=3,
+            fill=(15, 22, 40, 222),
+            outline=(*accent, 175),
+            width=4,
         )
 
         # Scene tag pill
         tag_text = sc.get("tag", "UPDATE")
-        tag_bbox = draw.textbbox((0, 0), tag_text, font=fonts["tag"])
-        tag_w = (tag_bbox[2] - tag_bbox[0]) + 56
+        tag_w = 340 if use_ass_headlines else ((draw.textbbox((0, 0), tag_text, font=fonts["tag"])[2] - draw.textbbox((0, 0), tag_text, font=fonts["tag"])[0]) + 56)
         tx0 = (WIDTH - tag_w) // 2
         ty0 = card_top + (36 if has_presenter else 48)
         draw.rounded_rectangle([tx0, ty0, tx0 + tag_w, ty0 + 54], radius=27, fill=(*accent, 235))
-        draw.text((WIDTH // 2, ty0 + 27), tag_text, font=fonts["tag"], fill=(12, 16, 28, 255), anchor="mm")
+        if not use_ass_headlines:
+            draw.text((WIDTH // 2, ty0 + 27), tag_text, font=fonts["tag"], fill=(12, 16, 28, 255), anchor="mm")
 
         # Center animated graphic
         _draw_visual(
@@ -516,42 +623,65 @@ def render_video(
             fonts=fonts,
         )
 
-        # Headline
-        headline_lines = _wrap_text(draw, sc["headline"], fonts["headline"], WIDTH - 200)
-        hy = card_top + (505 if has_presenter else 575)
-        for line in headline_lines:
-            draw.text((WIDTH // 2, hy), line, font=fonts["headline"], fill=(255, 255, 255, int(255 * enter)), anchor="mm")
-            hy += 82
+        # Headline & Subtext (rendered in Pillow for English; rendered via libass for Indic shaping)
+        if not use_ass_headlines:
+            headline_lines = _wrap_text(draw, sc["headline"], fonts["headline"], WIDTH - 200)
+            hy = card_top + (505 if has_presenter else 575)
+            for line in headline_lines:
+                draw.text((WIDTH // 2, hy), line, font=fonts["headline"], fill=(255, 255, 255, int(255 * enter)), anchor="mm")
+                hy += 82
 
-        # Subtext
-        sub_lines = _wrap_text(draw, sc.get("subtext", ""), fonts["subtext"], WIDTH - 220)
-        sy = hy + 22
-        for line in sub_lines:
-            draw.text((WIDTH // 2, sy), line, font=fonts["subtext"], fill=(195, 208, 228, int(235 * enter)), anchor="mm")
-            sy += 46
+            sub_lines = _wrap_text(draw, sc.get("subtext", ""), fonts["subtext"], WIDTH - 220)
+            sy = hy + 22
+            for line in sub_lines:
+                draw.text((WIDTH // 2, sy), line, font=fonts["subtext"], fill=(195, 208, 228, int(235 * enter)), anchor="mm")
+                sy += 46
 
-        # Animated cartoon presenter at news desk
+        # Animated cartoon presenter at news desk + flanking studio waveform bars
+        mouth_open = voice_env[frame_idx] if (voice_env and frame_idx < len(voice_env)) else 0.0
         if has_presenter:
-            mouth_open = voice_env[frame_idx] if (voice_env and frame_idx < len(voice_env)) else 0.0
             tag_upper = tag_text.upper()
             default_mood = "question" if "?" in tag_upper else ("alert" if "BREAKING" in tag_upper or "IMPACT" in tag_upper else "neutral")
             mood = sc.get("mood", default_mood)
+            host_var = int(sc.get("host", sa.index % 2)) if voice_mode == "dual_host" else 0
             anchor_img = render_fox_anchor(
                 t=t,
                 mouth_open=mouth_open,
                 accent=accent,
                 mood=mood,
                 desk_label=desk_label,
+                host_variant=host_var,
                 size=(350, 284),
                 font_small=fonts["desk"],
             )
             overlay.alpha_composite(anchor_img, dest=((WIDTH - 350) // 2, 1032))
 
-        # Kinetic word-highlighted captions
-        _draw_captions(draw, caption_chunks, t, fonts["caption"])
+            # Broadcast audio waveform bars left & right of studio anchor
+            for side_x in (140, 770):
+                for bi in range(6):
+                    bar_h = int(16 + (0.2 + mouth_open * 0.9) * 58 * abs(math.sin(t * 10.0 + bi * 0.9)))
+                    bx = side_x + bi * 26
+                    draw.rounded_rectangle(
+                        [bx, 1210 - bar_h, bx + 14, 1210 + bar_h // 3],
+                        radius=7,
+                        fill=(*accent, 175),
+                    )
 
-        # Footer handle safely above Instagram bottom overlay
-        draw.text((WIDTH // 2, 1525), handle, font=fonts["handle"], fill=(170, 182, 205, 190), anchor="mm")
+        # Scrolling breaking-news bottom ticker (English) + handle
+        if not use_ass_headlines and ticker_text:
+            draw.rounded_rectangle([72, 1506, WIDTH - 72, 1554], radius=14, fill=(14, 20, 38, 215), outline=(*accent, 110), width=2)
+            draw.rounded_rectangle([72, 1506, 228, 1554], radius=14, fill=(220, 38, 38, 240))
+            draw.text((150, 1530), "TOP NEWS", font=fonts["small_bold"], fill=(255, 255, 255, 255), anchor="mm")
+            scroll_msg = f"{ticker_text}   •   {handle}   •   {ticker_text}"
+            tw = draw.textbbox((0, 0), scroll_msg, font=fonts["small_bold"])[2]
+            offset_x = int((t * 145) % max(400, tw // 2))
+            # Draw clipped ticker region
+            ticker_crop = Image.new("RGBA", (WIDTH - 328, 48), (0, 0, 0, 0))
+            td = ImageDraw.Draw(ticker_crop)
+            td.text((20 - offset_x, 24), scroll_msg, font=fonts["small_bold"], fill=(230, 238, 255, 235), anchor="lm")
+            overlay.alpha_composite(ticker_crop, dest=(244, 1506))
+        else:
+            draw.text((WIDTH // 2, 1525), handle, font=fonts["handle"], fill=(170, 182, 205, 190), anchor="mm")
 
         composed = Image.alpha_composite(frame, overlay).convert("RGB")
         if preview_dir is not None and frame_idx in preview_targets:
@@ -567,7 +697,8 @@ def render_video(
                 next_pct += 10
 
     proc.stdin.close()
-    stderr_bytes = proc.stderr.read() if proc.stderr else b""
     ret = proc.wait()
+    log_fh.close()
     if ret != 0:
-        raise RuntimeError(f"FFmpeg exited with code {ret}: {stderr_bytes.decode(errors='ignore')}")
+        err_tail = ffmpeg_log.read_text(encoding="utf-8", errors="ignore")[-1200:]
+        raise RuntimeError(f"FFmpeg exited with code {ret}: {err_tail}")

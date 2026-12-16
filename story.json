@@ -1,150 +1,231 @@
 {
-  "title": "IPL 2027 Auction & Livingstone Shock",
+  "title": "IPL Auction Record & Schedule Highlights",
+  "story_titles": [
+    "MI make Pathirana most expensive IPL buy at INR 28 Crore",
+    "IPL 2027 to be played from March 27 to May 30",
+    "Rana, Taskin, Hridoy, Mahmud make late entries into IPL auction shortlist"
+  ],
   "category": "Cricket/IPL",
-  "date_label": "DEC 16, 2026 • INDIA BRIEF",
+  "language": "en",
+  "voice_mode": "dual_host",
+  "date_label": "DEC 16, 2026 • TOP 3 NEWS",
   "handle": "@kanagDailydose",
   "presenter": "fox",
-  "desk_label": "COMEDY DESK",
-  "voice": "en-IN-PrabhatNeural",
-  "rate": "+12%",
-  "caption": "Liam Livingstone retires from the IPL while the IPL 2027 mini-auction heats up in Goa! Drop your thoughts below. 👇🏏 #IPL2027 #CricketNews #BenStokes #KanagDailyDose",
+  "desk_label": "CRICKET DESK",
+  "rate": "+5%",
+  "caption": "Three massive IPL updates breaking right now! From Matheesha Pathirana's record-shattering 28 crore bid by Mumbai Indians to the complete 2027 schedule and late entries from Bangladesh stars—cricket fans are in for a wild ride. Which update shocked you the most? Drop your vote below! 👇🏏 #IPL2027 #IPLAuction #MumbaiIndians #CricketNews",
   "verification": {
     "verified": true,
-    "verified_at": "2026-12-16T07:22:39.180632+00:00",
-    "notes": "Cross-checked across ESPNcricinfo and The Hindu cricket updates.",
+    "verified_at": "2026-12-16T09:15:05.079005+00:00",
+    "notes": "Cross-checked across ESPNcricinfo, The Hindu, and Cricbuzz reports.",
     "sources": [
       {
         "name": "ESPNcricinfo",
-        "url": "https://www.cricinfo.com/ci/content/story/1567194.html?ex_cid=OTC-RSS",
+        "url": "https://www.cricinfo.com/ci/content/story/1567177.html?ex_cid=OTC-RSS",
         "checked": true
       },
       {
         "name": "The Hindu - Cricket",
-        "url": "https://www.thehindu.com/sport/cricket/ipl-2027-mini-auction-updates-in-goa-on-december-16-2026/article71821373.ece",
+        "url": "https://www.thehindu.com/sport/cricket/indian-premier-league-2027-mini-auction-live-updates-december-16-2026/article71820743.ece",
         "checked": true
       }
     ],
     "fact_checks": [
       {
-        "claim": "Liam Livingstone retires from IPL and signs multi-year deal with Karachi Kings",
-        "confirmed_by": "ESPNcricinfo"
+        "claim": "Matheesha Pathirana went to Mumbai Indians for Rs 28 crore making him the most expensive buy in IPL history",
+        "confirmed_by": "ESPNcricinfo & The Hindu"
       },
       {
-        "claim": "Ben Stokes bought by KKR for INR 14 crore at IPL auction",
-        "confirmed_by": "The Hindu - Cricket"
+        "claim": "IPL 2027 scheduled to be played from March 27 to May 30",
+        "confirmed_by": "ESPNcricinfo & The Hindu"
+      },
+      {
+        "claim": "Rana, Taskin, Hridoy, and Mahmud made late entries into the IPL auction shortlist",
+        "confirmed_by": "ESPNcricinfo & The Hindu"
       }
     ]
   },
   "scenes": [
     {
-      "tag": "SHORT PILL",
-      "headline": "LIVINGSTONE QUITS IPL!\nKARACHI CALLING?",
-      "subtext": "Massive shift in franchise cricket dynamics",
-      "narration": "Liam Livingstone has officially retired from the IPL, signing a multi-year deal with the Karachi Kings!",
-      "visual": "alert_plane",
-      "mood": "shock",
+      "tag": "QUICK HOOK",
+      "headline": "THREE MASSIVE\nIPL UPDATES",
+      "subtext": "Records shattered and dates locked!",
+      "narration": "Three huge cricket stories are breaking right now, changing the entire landscape of the IPL!",
+      "host": 0,
+      "visual": "cricket_ipl",
+      "mood": "alert",
       "sfx": "whoosh",
       "accent": "#FF453A",
-      "stat_target": 0,
+      "stat_target": 3,
       "stat_suffix": "",
-      "stat_label": "",
+      "stat_label": "TOP STORIES",
       "pop_lines": [
-        "RETIREMENT SHOCK",
-        "MULTI-YEAR DEAL",
-        "PSL BOUND"
+        "RECORD BREAKING",
+        "SCHEDULE OUT",
+        "LATE ENTRIES"
       ],
-      "poll_options": []
+      "poll_options": [
+        {
+          "key": "1",
+          "label": "Pathirana's 28 Cr",
+          "pct": 42
+        },
+        {
+          "key": "2",
+          "label": "2027 Dates",
+          "pct": 35
+        },
+        {
+          "key": "3",
+          "label": "Late Entries",
+          "pct": 23
+        }
+      ]
     },
     {
-      "tag": "SHORT PILL",
-      "headline": "STOKES IS BACK!\nKKR SPLURGES 14 CRORE",
-      "subtext": "Mini-auction drama unfolds in Goa",
-      "narration": "Meanwhile, the IPL 2027 mini-auction in Goa saw Ben Stokes bagged by KKR for a massive fourteen crore rupees!",
+      "tag": "RECORD BUY",
+      "headline": "PATHIRANA TO MI\nFOR ₹28 CRORE",
+      "subtext": "Most expensive player in IPL history!",
+      "narration": "Absolute madness at the auction! Mumbai Indians shelled out a whopping twenty-eight crore rupees for Matheesha Pathirana.",
+      "host": 1,
       "visual": "counter",
-      "mood": "smirk",
+      "mood": "shock",
       "sfx": "ding",
-      "accent": "#FF453A",
-      "stat_target": 14,
+      "accent": "#FF3B30",
+      "stat_target": 28,
       "stat_suffix": " Cr",
-      "stat_label": "KKR BID",
+      "stat_label": "RECORD BID",
       "pop_lines": [
-        "BIG MONEY",
-        "GOA AUCTION",
-        "STOKES IN KKR"
+        "HISTORIC BID",
+        "MUMBAI INDIANS",
+        "UNBELIEVABLE"
       ],
-      "poll_options": []
+      "poll_options": [
+        {
+          "key": "1",
+          "label": "Pathirana's 28 Cr",
+          "pct": 42
+        },
+        {
+          "key": "2",
+          "label": "2027 Dates",
+          "pct": 35
+        },
+        {
+          "key": "3",
+          "label": "Late Entries",
+          "pct": 23
+        }
+      ]
     },
     {
-      "tag": "SHORT PILL",
-      "headline": "CSK GETS LUCK!\nPURSE BOOSTED",
-      "subtext": "Extra cash ready for new picks",
-      "narration": "Livingstone’s departure adds six crore right back into CSK's purse ahead of the 2027 auction frenzy.",
-      "visual": "cloud_error",
+      "tag": "SCHEDULE",
+      "headline": "IPL 2027 DATES\nMARCH 27 - MAY 30",
+      "subtext": "Mark your calendars!",
+      "narration": "And the calendar is officially locked! The 2027 season runs from March 27 all the way to May 30.",
+      "host": 0,
+      "visual": "economy_chart",
       "mood": "neutral",
       "sfx": "pop",
-      "accent": "#FF453A",
-      "stat_target": 6,
-      "stat_suffix": " Cr",
-      "stat_label": "PURSE ADDED",
-      "pop_lines": [
-        "EXTRA CASH",
-        "CSK PURSE",
-        "SMART MOVES"
-      ],
-      "poll_options": []
-    },
-    {
-      "tag": "SHORT PILL",
-      "headline": "DATES ARE LOCKED!\nMARCH 27 TO MAY 30",
-      "subtext": "IPL 2027 schedule finalized",
-      "narration": "Mark your calendars because the full tournament schedule for IPL 2027 is locked from March twenty-seventh to May thirtieth!",
-      "visual": "india_hubs",
-      "mood": "laugh",
-      "sfx": "whoosh",
-      "accent": "#FF453A",
+      "accent": "#34C759",
       "stat_target": 2027,
       "stat_suffix": "",
       "stat_label": "SEASON",
       "pop_lines": [
-        "SUMMER BLOCKBUSTER",
-        "TWO MONTHS",
-        "CRICKET FEVER"
-      ],
-      "poll_options": []
-    },
-    {
-      "tag": "SHORT PILL",
-      "headline": "WHAT'S YOUR TAKE?\nCAST YOUR VOTE",
-      "subtext": "Interactive poll for cricket fans",
-      "narration": "Who do you think won big in this auction shuffle? Vote in the comments below!",
-      "visual": "interactive_poll",
-      "mood": "question",
-      "sfx": "ding",
-      "accent": "#FF453A",
-      "stat_target": 0,
-      "stat_suffix": "",
-      "stat_label": "",
-      "pop_lines": [
-        "VOTE NOW",
-        "JOIN THE DEBATE"
+        "MARCH 27 START",
+        "MAY 30 FINALE",
+        "GET READY"
       ],
       "poll_options": [
         {
-          "key": "A",
-          "label": "KKR got a steal with Stokes",
-          "pct": 45
+          "key": "1",
+          "label": "Pathirana's 28 Cr",
+          "pct": 42
         },
         {
-          "key": "B",
-          "label": "Livingstone made a mistake",
+          "key": "2",
+          "label": "2027 Dates",
           "pct": 35
         },
         {
-          "key": "C",
-          "label": "CSK will win the auction",
-          "pct": 20
+          "key": "3",
+          "label": "Late Entries",
+          "pct": 23
+        }
+      ]
+    },
+    {
+      "tag": "LATE ENTRIES",
+      "headline": "BANGLADESH STARS\nMAKE SHORTLIST",
+      "subtext": "Rana, Taskin, Hridoy & Mahmud join!",
+      "narration": "Plus, there were late drama entries with Rana, Taskin, Hridoy, and Mahmud squeezing into the auction shortlist!",
+      "host": 1,
+      "visual": "check_takeoff",
+      "mood": "smirk",
+      "sfx": "pop",
+      "accent": "#007AFF",
+      "stat_target": 4,
+      "stat_suffix": "",
+      "stat_label": "PLAYERS",
+      "pop_lines": [
+        "TASKIN AHMED",
+        "LATE ENTRY",
+        "AUCTION DRAMA"
+      ],
+      "poll_options": [
+        {
+          "key": "1",
+          "label": "Pathirana's 28 Cr",
+          "pct": 42
+        },
+        {
+          "key": "2",
+          "label": "2027 Dates",
+          "pct": 35
+        },
+        {
+          "key": "3",
+          "label": "Late Entries",
+          "pct": 23
+        }
+      ]
+    },
+    {
+      "tag": "POLL CTA",
+      "headline": "WHAT SURPRISED\nYOU THE MOST?",
+      "subtext": "Cast your vote below!",
+      "narration": "Which of these updates caught you completely off guard? Let us know by voting in our poll right now!",
+      "host": 0,
+      "visual": "interactive_poll",
+      "mood": "question",
+      "sfx": "ding",
+      "accent": "#AF52DE",
+      "stat_target": 100,
+      "stat_suffix": "%",
+      "stat_label": "TOTAL VOTES",
+      "pop_lines": [
+        "VOTE NOW",
+        "TELL US",
+        "GET INVOLVED"
+      ],
+      "poll_options": [
+        {
+          "key": "1",
+          "label": "Pathirana's 28 Cr",
+          "pct": 42
+        },
+        {
+          "key": "2",
+          "label": "2027 Dates",
+          "pct": 35
+        },
+        {
+          "key": "3",
+          "label": "Late Entries",
+          "pct": 23
         }
       ]
     }
-  ]
+  ],
+  "voice": "en-IN-NeerjaExpressiveNeural"
 }

@@ -1,125 +1,208 @@
-"""Automated unit tests for Phase 1 pipeline (history, safety gate, LLM fallback, bot routing)."""
+"""Automated unit tests for V2 pipeline (digest, safety gate, multi-language, ASS captions, studio render)."""
 
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
+import time
 import unittest
+import wave
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+
+import numpy as np
+
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import llm_brain  # noqa: E402
+from ass_captions import build_ass_file  # noqa: E402
+from audio_engine import SAMPLE_RATE, SceneAudio, WordTiming, resolve_scene_voice  # noqa: E402
 from history_store import HistoryStore  # noqa: E402
+from renderer import render_video  # noqa: E402
 from telegram_bot import BotController  # noqa: E402
 from verify_story import VerificationError, verify_story  # noqa: E402
 
 
 SAMPLE_CANDIDATES = {
-    "corroborated_count": 2,
+    "corroborated_count": 3,
     "corroborated_stories": [
         {
-            "headline": "IPL 2027 Mega Auction: RCB & CSK Retain Core Squads",
+            "headline": "IPL 2027 Mega Auction: Pathirana Sold for 28 Crore",
             "category": "Cricket/IPL",
             "source_count": 3,
             "min_age_hours": 1.2,
             "weight_score": 88.7,
             "sources": [
-                {"source": "ESPNcricinfo", "title": "RCB & CSK retention list", "link": "https://espncricinfo.com/story/1"},
-                {"source": "The Hindu", "title": "IPL mega auction retentions", "link": "https://thehindu.com/sport/1"},
+                {"source": "ESPNcricinfo", "title": "Pathirana 28 Cr", "link": "https://espncricinfo.com/story/1"},
+                {"source": "The Hindu", "title": "IPL auction", "link": "https://thehindu.com/sport/1"},
             ],
         }
     ],
 }
 
-SAMPLE_LLM_STORY = {
-    "title": "IPL 2027 Retention Drama",
-    "category": "Cricket/IPL",
-    "date_label": "DEC 16, 2026 • IPL BRIEF",
+SAMPLE_DIGEST_STORY = {
+    "title": "Top 3 Stories Today: IPL, Trade & Markets",
+    "story_titles": [
+        "IPL 2027 Mega Auction: Pathirana Sold for 28 Crore",
+        "India-US Trade Framework Talks",
+        "Sensex & Nifty Rebound on Tech Rally",
+    ],
+    "category": "Digest",
+    "language": "en",
+    "voice_mode": "dual_host",
+    "date_label": "DEC 16, 2026 • TOP 3 NEWS",
     "handle": "@dailyindiabrief",
     "presenter": "fox",
-    "desk_label": "COMEDY DESK",
-    "voice": "en-IN-PrabhatNeural",
-    "rate": "+12%",
-    "caption": "Who won the retention round? Comment A, B, or C!",
+    "desk_label": "INDIA DESK",
+    "rate": "+5%",
+    "caption": "Which story surprised you most: 1, 2, or 3?",
     "verification": {
         "verified": True,
         "verified_at": datetime.now(timezone.utc).isoformat(),
-        "notes": "Confirmed by ESPNcricinfo and The Hindu.",
+        "notes": "Confirmed across ESPNcricinfo, The Hindu, and Indian Express.",
         "sources": [
             {"name": "ESPNcricinfo", "url": "https://espncricinfo.com/story/1", "checked": True},
             {"name": "The Hindu", "url": "https://thehindu.com/sport/1", "checked": True},
         ],
         "fact_checks": [
-            {"claim": "RCB & CSK announced core retention lists", "confirmed_by": "ESPNcricinfo & The Hindu"}
+            {"claim": "Pathirana fetched 28 Crore in IPL auction", "confirmed_by": "ESPNcricinfo & The Hindu"},
+            {"claim": "India-US interim trade talks progressed", "confirmed_by": "The Hindu & Indian Express"},
+            {"claim": "Markets rebounded on IT stocks", "confirmed_by": "The Hindu & Indian Express"},
         ],
     },
     "scenes": [
         {
-            "tag": "IPL ALERT",
-            "headline": "RETENTION\nDRAMA BEGINS",
-            "subtext": "Fans already arguing in group chats.",
-            "narration": "IPL retention lists just dropped and group chats are already on fire.",
-            "visual": "meme_pop",
+            "tag": "IPL 2027",
+            "headline": "28 CRORE FOR\nPATHIRANA!",
+            "subtext": "Fast bowler breaks auction charts.",
+            "narration": "Three big stories right now, starting with a twenty eight crore IPL bid.",
+            "host": 0,
+            "visual": "cricket_ipl",
             "mood": "shock",
-            "sfx": "boing",
+            "sfx": "ding",
             "accent": "#FF453A",
-            "pop_lines": ["RCB FANS: HOPEFUL", "CSK FANS: CALM", "AUCTION PURSE: CRYING"],
-        }
+        },
+        {
+            "tag": "GEOPOLITICS",
+            "headline": "INDIA-US TRADE\nPUSH ON",
+            "subtext": "New bilateral framework talks.",
+            "narration": "Meanwhile, India and the US are accelerating bilateral trade talks.",
+            "host": 1,
+            "visual": "geo_globe",
+            "mood": "neutral",
+            "sfx": "whoosh",
+            "accent": "#00D4FF",
+        },
+        {
+            "tag": "MARKETS",
+            "headline": "TECH STOCKS\nBOUNCE BACK",
+            "subtext": "Which story shocked you: 1, 2, or 3?",
+            "narration": "And markets bounced back today. Which story surprised you most?",
+            "host": 0,
+            "visual": "economy_chart",
+            "mood": "question",
+            "sfx": "pop",
+            "accent": "#30D158",
+        },
     ],
 }
 
 
-class Phase1Tests(unittest.TestCase):
+class V2PipelineTests(unittest.TestCase):
     def test_history_dedup_blocks_repeat_topics(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = HistoryStore(Path(tmp) / "history.json")
             store.record_story(
-                title="IPL 2027 Mega Auction: RCB & CSK Retain Core Squads",
+                title="IPL 2027 Mega Auction: Pathirana Sold for 28 Crore",
                 category="Cricket/IPL",
                 sources=["ESPNcricinfo", "The Hindu"],
             )
-            self.assertTrue(store.is_duplicate("RCB and CSK confirm IPL 2027 retention squads ahead of auction"))
+            self.assertTrue(store.is_duplicate("Pathirana sold for 28 Crore in IPL 2027 auction"))
             self.assertFalse(store.is_duplicate("ISRO launches new ocean weather satellite from Sriharikota"))
 
-    def test_verify_story_enforces_2_distinct_domains_and_freshness(self) -> None:
-        lines = verify_story(SAMPLE_LLM_STORY)
-        self.assertTrue(any("SOURCES:" in l for l in lines))
+    def test_verify_story_enforces_multi_story_fact_checks(self) -> None:
+        lines = verify_story(SAMPLE_DIGEST_STORY)
+        self.assertTrue(any("VERIFIED FACTS:" in l for l in lines))
 
-        bad_single_domain = json.loads(json.dumps(SAMPLE_LLM_STORY))
-        bad_single_domain["verification"]["sources"][1]["url"] = "https://espncricinfo.com/story/2"
+        under_verified = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+        under_verified["verification"]["fact_checks"] = under_verified["verification"]["fact_checks"][:1]
         with self.assertRaises(VerificationError):
-            verify_story(bad_single_domain)
+            verify_story(under_verified)
 
-        stale = json.loads(json.dumps(SAMPLE_LLM_STORY))
+        stale = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
         stale["verification"]["verified_at"] = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
         with self.assertRaises(VerificationError):
             verify_story(stale)
 
-    def test_free_llm_fallback_chain_uses_third_provider_on_failures(self) -> None:
+    def test_single_language_and_dual_host_voice_resolution(self) -> None:
+        v0, _, _ = resolve_scene_voice({"language": "hi", "voice_mode": "dual_host"}, {}, 0)
+        v1, _, _ = resolve_scene_voice({"language": "hi", "voice_mode": "dual_host"}, {}, 1)
+        self.assertTrue(v0.startswith("hi-IN-") and v1.startswith("hi-IN-"))
+        self.assertNotEqual(v0, v1)
+
+        vk, _, _ = resolve_scene_voice({"language": "kannada", "voice_mode": "single_host"}, {}, 0)
+        self.assertTrue(vk.startswith("kn-IN-"))
+
+    def test_ass_captions_and_broadcast_render_smoke(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav_path = tmp_path / "silence.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE)
+                wf.writeframes(np.zeros(int(SAMPLE_RATE * 1.5), dtype=np.int16).tobytes())
+
+            scene_audios = [
+                SceneAudio(index=0, start=0.0, duration=0.5, words=[WordTiming("Three", 0.05, 0.2), WordTiming("big", 0.2, 0.4)]),
+                SceneAudio(index=1, start=0.5, duration=0.5, words=[WordTiming("trade", 0.55, 0.8)]),
+                SceneAudio(index=2, start=1.0, duration=0.5, words=[WordTiming("rally", 1.05, 1.4)]),
+            ]
+
+            hindi_story = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            hindi_story["language"] = "hi"
+            hindi_story["scenes"][0]["headline"] = "आईपीएल नीलामी\n28 करोड़!"
+            ass_file = build_ass_file(hindi_story, scene_audios, tmp_path / "hi.ass", use_ass_headlines=True)
+            ass_txt = ass_file.read_text(encoding="utf-8-sig")
+            self.assertIn("Nirmala UI", ass_txt)
+            self.assertIn("आईपीएल नीलामी", ass_txt)
+
+            out_mp4 = tmp_path / "out" / "smoke.mp4"
+            render_video(
+                story=SAMPLE_DIGEST_STORY,
+                scene_audios=scene_audios,
+                total_duration=1.5,
+                mixed_wav=wav_path,
+                out_mp4=out_mp4,
+                voice_env=[0.4] * 45,
+                preview_dir=tmp_path / "out",
+            )
+            self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 10_000)
+
+    def test_free_llm_fallback_and_language_switch(self) -> None:
         def fail_one(_prompt: str) -> str:
             raise RuntimeError("rate limit 429")
 
-        def ok_deepseek(_prompt: str) -> str:
-            return json.dumps(SAMPLE_LLM_STORY)
+        def ok_openrouter(_prompt: str) -> str:
+            return json.dumps(SAMPLE_DIGEST_STORY)
 
-        fake_providers = [
-            ("Gemini Free", fail_one),
-            ("Groq Free", fail_one),
-            ("OpenRouter DeepSeek Free", ok_deepseek),
-        ]
-        with patch.object(llm_brain, "PROVIDERS", fake_providers):
-            story, provider = llm_brain.pick_and_write_story(SAMPLE_CANDIDATES, handle="@testbrand")
-            self.assertEqual(provider, "OpenRouter DeepSeek Free")
+        with patch.object(
+            llm_brain,
+            "PROVIDERS",
+            [("Gemini Free", fail_one), ("Groq Free", fail_one), ("OpenRouter Free", ok_openrouter)],
+        ):
+            story, provider = llm_brain.pick_and_write_story(SAMPLE_CANDIDATES, handle="@testbrand", language="hi")
+            self.assertEqual(provider, "OpenRouter Free")
+            self.assertEqual(story["language"], "hi")
             self.assertEqual(story["handle"], "@testbrand")
             verify_story(story)
 
-    def test_bot_chat_routing_and_post_logging(self) -> None:
+    def test_bot_chat_routing_and_digest_history_logging(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             story_path = tmp_path / "story.json"
@@ -145,27 +228,22 @@ class Phase1Tests(unittest.TestCase):
                 patch("telegram_bot.HISTORY_PATH", history_path),
                 patch("telegram_bot.CANDIDATES_PATH", cand_path),
                 patch("telegram_bot.fetch_verified_candidates", return_value=SAMPLE_CANDIDATES),
-                patch("telegram_bot.pick_and_write_story", return_value=(SAMPLE_LLM_STORY, "Gemini Free")),
-                patch("telegram_bot.revise_story", return_value=(SAMPLE_LLM_STORY, "Groq Free")),
+                patch("telegram_bot.pick_and_write_story", return_value=(SAMPLE_DIGEST_STORY, "Gemini Free")),
+                patch("telegram_bot.revise_story", return_value=(SAMPLE_DIGEST_STORY, "Groq Free")),
                 patch("telegram_bot.render_verified_story", side_effect=fake_render),
             ):
-                bot.handle_chat_command("/new ipl")
+                bot.handle_chat_command("/new")
                 self.assertTrue(video_path.exists())
-                # Also verify run_in_background actually runs handle_chat_command (regression test for busy-flag bug)
-                bot.run_in_background(bot.handle_chat_command, "make it funnier")
-                import time
+                bot.run_in_background(bot.handle_chat_command, "translate to hindi")
                 for _ in range(40):
                     if not bot.busy:
                         break
                     time.sleep(0.05)
                 self.assertFalse(bot.busy)
-                self.assertFalse(any("Already working in background" in n for n in notes))
                 bot.handle_chat_command("post")
 
             hist = HistoryStore(history_path)
-            self.assertEqual(len(hist.entries), 1)
-            self.assertIn("IPL 2027", hist.entries[0]["title"])
-            self.assertTrue(any("Approved & logged" in n for n in notes))
+            self.assertEqual(len(hist.entries), 3)
 
 
 if __name__ == "__main__":

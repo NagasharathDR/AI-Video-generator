@@ -16,10 +16,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from audio_engine import build_audio_track
+from audio_engine import build_audio_track, normalize_language
 from fetch_news import fetch_topic_context, fetch_verified_candidates
 from history_store import HistoryStore
-from llm_brain import pick_and_write_story, revise_story
+from llm_brain import detect_language_from_text, pick_and_write_story, revise_story
 from publishers.manager import publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
@@ -134,7 +134,12 @@ APPROVAL_KEYBOARD = {
     "inline_keyboard": [
         [
             {"text": "Post All", "callback_data": "action:post"},
-            {"text": "Next News", "callback_data": "action:next"},
+            {"text": "Next Digest", "callback_data": "action:next"},
+        ],
+        [
+            {"text": "Hindi", "callback_data": "lang:hi"},
+            {"text": "Kannada", "callback_data": "lang:kn"},
+            {"text": "English", "callback_data": "lang:en"},
         ],
         [
             {"text": "Make Funnier", "callback_data": "action:funny"},
@@ -142,7 +147,7 @@ APPROVAL_KEYBOARD = {
         ],
         [
             {"text": "IPL / Cricket", "callback_data": "action:cricket"},
-            {"text": "Geopolitics", "callback_data": "action:geopolitics"},
+            {"text": "Single Story", "callback_data": "action:single"},
         ],
     ]
 }
@@ -159,10 +164,11 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
         progress_cb("Generating voiceover (scene 1)...")
     wav_path, total_duration, scene_audios, voice_env = build_audio_track(
         scenes=story["scenes"],
-        voice=story.get("voice", "en-IN-PrabhatNeural"),
-        rate=story.get("rate", "+12%"),
+        voice=story.get("voice", "en-IN-NeerjaExpressiveNeural"),
+        rate=story.get("rate", "+5%"),
         work_dir=work_dir,
         progress_cb=(lambda idx, tot: progress_cb(f"Generating voiceover (scene {idx}/{tot})...")) if progress_cb else None,
+        story=story,
     )
     if progress_cb:
         progress_cb("Rendering 1080x1920 video: 0%...")
@@ -250,6 +256,8 @@ class BotController:
         self.skipped_titles: List[str] = []
         self.busy = False
         self.current_stage = "Idle"
+        self.default_language = normalize_language(os.getenv("REEL_LANGUAGE", "en"))
+        self.default_story_count = int(os.getenv("REEL_STORY_COUNT", "3"))
 
     def _notify(self, text: str) -> Optional[int]:
         if self.tg and self.chat_id:
@@ -278,21 +286,31 @@ class BotController:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def generate_and_send(self, category_hint: Optional[str] = None, style: str = "funny interactive") -> None:
+    def generate_and_send(
+        self,
+        category_hint: Optional[str] = None,
+        style: str = "lively conversational broadcast",
+        language: Optional[str] = None,
+        story_count: Optional[int] = None,
+    ) -> None:
+        lang = normalize_language(language or self.default_language)
+        count = story_count if story_count is not None else self.default_story_count
         with self.lock:
-            with _ProgressTracker(self, "1/5 Fetching & cross-verifying latest India, Geopolitics & IPL news...") as tracker:
+            with _ProgressTracker(self, f"1/5 Fetching & cross-verifying news ({count}-story {lang.upper()} digest)...") as tracker:
                 candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
                 if candidates.get("corroborated_count", 0) == 0:
                     tracker.update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
                     return
 
-                tracker.update("2/5 Selecting highest-weight non-repeating story via Free LLM...")
+                tracker.update(f"2/5 Picking top {count} non-repeating stories via Free LLM ({lang.upper()})...")
                 story, provider = pick_and_write_story(
                     candidates_payload=candidates,
                     style=style,
                     handle=self.handle,
                     category_hint=category_hint,
                     skip_titles=self.skipped_titles,
+                    language=lang,
+                    story_count=count,
                 )
                 tracker.update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
                 report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"4/5 {s}"))
@@ -306,12 +324,12 @@ class BotController:
 
         if low in ("/start", "/help", "help"):
             self._notify(
-                "Daily Reel Bot Ready!\n"
-                "- /new (or /new ipl, /new geopolitics): Generate a verified Reel\n"
+                "Daily Reel Bot V2 Ready!\n"
+                "- /new (3-story digest), /new 4 (4 stories), /new single (1 deep-dive)\n"
+                "- /new hindi | /new kannada | /new tamil | /new telugu\n"
                 "- /status: Check current draft or live background progress\n"
-                "- Reply with any edit (e.g. 'make it funnier', 'shorter hook', 'serious tone')\n"
-                "- Reply 'next news' to skip to the next highest-weight story\n"
-                "- Reply 'post' (or tap Post All) to approve & log/publish"
+                "- Reply to edit ('make it funnier', 'translate to Hindi', 'single host')\n"
+                "- Reply 'next news' to skip covered stories, or 'post' / tap Post All"
             )
             return
 
@@ -325,8 +343,14 @@ class BotController:
             return
 
         if low.startswith("/new"):
-            hint = cmd[4:].strip() or None
-            self.generate_and_send(category_hint=hint)
+            arg = cmd[4:].strip()
+            lang = detect_language_from_text(arg)
+            count = 1 if "single" in arg.lower() else (4 if "4" in arg else None)
+            cleaned_hint = arg
+            for token in ("hindi", "kannada", "tamil", "telugu", "english", "single", "4"):
+                cleaned_hint = cleaned_hint.replace(token, "").replace(token.title(), "")
+            hint = cleaned_hint.strip() or None
+            self.generate_and_send(category_hint=hint, language=lang, story_count=count)
             return
 
         if low in ("post", "ok post", "approve", "publish", "ok"):
@@ -337,7 +361,9 @@ class BotController:
             with self.lock:
                 if STORY_PATH.exists():
                     cur = json.loads(STORY_PATH.read_text(encoding="utf-8"))
-                    self.skipped_titles.append(cur.get("title", ""))
+                    for st_title in cur.get("story_titles") or [cur.get("title", "")]:
+                        if st_title:
+                            self.skipped_titles.append(st_title)
             self.generate_and_send()
             return
 
@@ -373,12 +399,17 @@ class BotController:
             results = publish_all(VIDEO_PATH, story)
 
             sources = [s.get("name", "") for s in story.get("verification", {}).get("sources", [])]
-            HistoryStore(HISTORY_PATH).record_story(
-                title=story.get("title", ""),
-                category=story.get("category", "India"),
-                sources=sources,
-                platforms=[k for k, v in results.items() if not v.startswith("NOT_CONNECTED")],
-            )
+            hist = HistoryStore(HISTORY_PATH)
+            covered_titles = story.get("story_titles") or [story.get("title", "")]
+            platforms = [k for k, v in results.items() if not v.startswith("NOT_CONNECTED")]
+            for st_title in covered_titles:
+                if st_title:
+                    hist.record_story(
+                        title=st_title,
+                        category=story.get("category", "Digest"),
+                        sources=sources,
+                        platforms=platforms,
+                    )
             summary = "\n".join(f"- {k}: {v}" for k, v in results.items())
             self._notify(f"Approved & logged to no-repeat history!\n\nPlatform Status:\n{summary}")
 
@@ -452,8 +483,12 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                             controller.run_in_background(controller.handle_chat_command, "rewrite in a crisp serious news tone")
                         elif action == "action:cricket":
                             controller.run_in_background(controller.generate_and_send, category_hint="Cricket/IPL")
-                        elif action == "action:geopolitics":
-                            controller.run_in_background(controller.generate_and_send, category_hint="Geopolitics")
+                        elif action == "action:single":
+                            controller.run_in_background(controller.generate_and_send, story_count=1)
+                        elif action.startswith("lang:"):
+                            target_code = action.split(":", 1)[1]
+                            lang_name = {"en": "English", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "te": "Telugu"}.get(target_code, "English")
+                            controller.run_in_background(controller.handle_chat_command, f"translate the whole video into {lang_name}")
                     elif msg:
                         msg_chat = str(msg.get("chat", {}).get("id", ""))
                         if msg_chat != controller.chat_id:
