@@ -235,14 +235,25 @@ def _sanitize_story(
             for s in c.get("sources", []):
                 merged_sources.append({"name": s["source"], "url": s["link"], "checked": True})
         ver["sources"] = merged_sources[:5]
-    if not ver.get("fact_checks") and cands:
-        ver["fact_checks"] = [
-            {
-                "claim": c["headline"],
-                "confirmed_by": " & ".join(s["source"] for s in c.get("sources", [])[:2]),
-            }
-            for c in cands[:3]
-        ]
+    fact_checks = [
+        fc for fc in ver.get("fact_checks", [])
+        if isinstance(fc, dict) and str(fc.get("claim", "")).strip() and str(fc.get("confirmed_by", "")).strip()
+    ]
+    needed = min(len(story["story_titles"]), 3) if len(story["story_titles"]) >= 2 else 1
+    existing_claims = {fc["claim"].lower() for fc in fact_checks}
+    for c in cands:
+        if len(fact_checks) >= needed:
+            break
+        claim_txt = str(c.get("headline", "")).strip()
+        if claim_txt and claim_txt.lower() not in existing_claims:
+            fact_checks.append(
+                {
+                    "claim": claim_txt,
+                    "confirmed_by": " & ".join(s["source"] for s in c.get("sources", [])[:2]),
+                }
+            )
+            existing_claims.add(claim_txt.lower())
+    ver["fact_checks"] = fact_checks
 
     for idx, sc in enumerate(story.get("scenes", [])):
         if sc.get("visual") not in ALLOWED_VISUALS:
@@ -355,6 +366,15 @@ def revise_story(
         f"Apply the user's instruction faithfully. Keep the ENTIRE video in {lang_desc} with zero language mixing, and return the complete updated story JSON."
     )
     revised, provider = call_free_llm_json(prompt)
+    # Preserve existing verified fact_checks/sources during style or language rewrites
+    is_topic_switch = any(k in low for k in ("next", "another", "change news", "switch to", "ipl", "geopolitics"))
+    if not is_topic_switch:
+        prev_ver = current_story.get("verification", {})
+        rev_ver = revised.setdefault("verification", {})
+        if len(rev_ver.get("sources", [])) < len(prev_ver.get("sources", [])):
+            rev_ver["sources"] = prev_ver.get("sources", [])
+        if len(rev_ver.get("fact_checks", [])) < len(prev_ver.get("fact_checks", [])):
+            rev_ver["fact_checks"] = prev_ver.get("fact_checks", [])
     return (
         _sanitize_story(
             revised,

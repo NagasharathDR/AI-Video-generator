@@ -202,6 +202,20 @@ class V2PipelineTests(unittest.TestCase):
             self.assertEqual(story["handle"], "@testbrand")
             verify_story(story)
 
+            # Verify partial LLM fact_checks (only 1 for 3-story digest) gets topped up cleanly
+            partial_story = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            partial_story["verification"]["fact_checks"] = partial_story["verification"]["fact_checks"][:1]
+            three_cands = {
+                "corroborated_stories": [
+                    SAMPLE_CANDIDATES["corroborated_stories"][0],
+                    {"headline": "Story Two Verified", "category": "India", "sources": [{"source": "The Hindu", "link": "https://thehindu.com/2"}, {"source": "BBC", "link": "https://bbc.co.uk/2"}]},
+                    {"headline": "Story Three Verified", "category": "Geopolitics", "sources": [{"source": "Indian Express", "link": "https://indianexpress.com/3"}, {"source": "BBC", "link": "https://bbc.co.uk/3"}]},
+                ]
+            }
+            sanitized = llm_brain._sanitize_story(partial_story, handle="@testbrand", chosen_candidates=three_cands["corroborated_stories"])
+            self.assertGreaterEqual(len(sanitized["verification"]["fact_checks"]), 3)
+            verify_story(sanitized)
+
     def test_bot_chat_routing_and_digest_history_logging(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
