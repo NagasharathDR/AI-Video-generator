@@ -92,7 +92,8 @@ Return ONLY valid JSON matching this exact schema:
 Rules:
 - Keep the ENTIRE video in ONE consistent target language (never mix two languages inside the same video).
 - Write warm, natural, human-sounding spoken lines (no stiff robotic phrasing). Alternate "host": 0 and "host": 1 across stories in dual_host mode.
-- For a 3-story or 4-story digest: Scene 1 is a fast 1-sentence hook ("Three big stories breaking right now..."), Scenes 2..N cover each story with distinct visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' for business/markets, 'counter' for big numbers), and the final scene ends with an 'interactive_poll' asking viewers which story surprised them most!
+- For a 3-story or 4-story digest: Scene 1 is a fast 1-sentence hook ("Three big stories breaking right now..."), Scenes 2..N cover each story with matching visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' ONLY for finance/markets/prices, 'counter' ONLY when highlighting a big number), and the final scene ends with an 'interactive_poll' asking viewers which story surprised them most!
+- Always set "image_query" to a specific 2-4 word visual matching THAT scene's exact topic (e.g., "cricket stadium night", "judge gavel court", "calendar schedule", "cargo ship trade", "ai server"). NEVER use an unrelated visual or stock chart for a sports/legal story.
 - For political or geopolitical disputes, attribute claims neutrally to the sides/outlets reported.
 - Include verified sources (>=2 distinct source domains) and at least one explicit 'fact_checks' entry per covered story.
 """

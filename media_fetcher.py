@@ -1,10 +1,11 @@
-"""Legal-safe real photo & bundled realistic prop resolver (Pexels API + assets/props)."""
+"""Legal-safe real photo & bundled realistic prop resolver (topic-first matching)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -14,6 +15,9 @@ from PIL import Image
 
 PROPS_DIR = Path(__file__).resolve().parent / "assets" / "props"
 
+# Interactive data/poll visuals keep their native animated vector cards rather than static photos
+INTERACTIVE_ONLY_VISUALS = {"counter", "meme_pop", "interactive_poll"}
+
 VISUAL_TO_PROP: Dict[str, str] = {
     "cricket_ipl": "cricket_ipl.png",
     "geo_globe": "geo_globe.png",
@@ -22,20 +26,71 @@ VISUAL_TO_PROP: Dict[str, str] = {
     "india_hubs": "india_news.png",
     "cloud_error": "tech_cloud.png",
     "check_takeoff": "india_news.png",
-    "counter": "breaking_alert.png",
     "question_cta": "breaking_alert.png",
 }
 
-DEFAULT_PEXELS_QUERIES: Dict[str, str] = {
-    "cricket_ipl": "cricket bat ball stadium",
-    "geo_globe": "planet earth night space",
-    "economy_chart": "stock market trading screen",
-    "alert_plane": "passenger airplane airport",
-    "india_hubs": "new delhi india gate night",
-    "cloud_error": "server room data center",
-    "check_takeoff": "modern city skyline sunrise",
-    "counter": "television news studio microphone",
-}
+TOPIC_RULES: list[tuple[tuple[str, ...], str, str]] = [
+    (
+        ("schedule", "dates", "calendar", "march", "april", "may", "june", "season", "deadline", "fixture", "starts"),
+        "calendar_schedule.png",
+        "calendar schedule clock",
+    ),
+    (
+        ("court", "supreme", "high court", "judge", "bail", "verdict", "legal", "case", "sc ", "hc ", "law", "petition"),
+        "court_law.png",
+        "judge gavel court justice",
+    ),
+    (
+        ("ipl", "cricket", "bcci", "wicket", "auction", "bat", "bowler", "stadium", "kohli", "rohit", "stokes", "pathirana", "csk", "mi ", "rcb", "kkr", "test", "odi", "t20"),
+        "cricket_ipl.png",
+        "cricket bat ball stadium",
+    ),
+    (
+        ("ai", "tech", "cloud", "microsoft", "azure", "server", "cyber", "isro", "satellite", "chip", "app", "digital", "software", "upi"),
+        "tech_cloud.png",
+        "futuristic technology data server",
+    ),
+    (
+        ("geopolitics", "g20", "summit", "trade", "trump", "putin", "xi", "ukraine", "russia", "china", "us ", "usa", "world", "foreign", "border", "war", "energy", "hormuz"),
+        "geo_globe.png",
+        "planet earth globe space",
+    ),
+    (
+        ("sensex", "nifty", "stock", "market", "rbi", "rupee", "inflation", "gdp", "tax", "tariff", "economy", "bank", "gold", "crore", "billion"),
+        "economy_chart.png",
+        "stock market finance chart",
+    ),
+    (
+        ("india", "modi", "parliament", "delhi", "minister", "cabinet", "election", "state", "scheme", "yojana", "rescue", "mine"),
+        "india_news.png",
+        "new delhi india architecture",
+    ),
+]
+
+
+def _has_term(text: str, terms: tuple[str, ...]) -> bool:
+    return any(re.search(rf"\b{re.escape(t.strip())}\b", text) for t in terms)
+
+
+def _extract_topic_query(scene: dict) -> str:
+    explicit = str(scene.get("image_query", "")).strip()
+    if explicit:
+        return explicit
+    text = f"{scene.get('tag', '')} {scene.get('headline', '')} {scene.get('narration', '')}".lower()
+    for terms, _prop, default_q in TOPIC_RULES:
+        if _has_term(text, terms):
+            return default_q
+    words = re.findall(r"[a-z]{4,}", f"{scene.get('tag', '')} {scene.get('headline', '')}".lower())
+    return " ".join(words[:3]) or "breaking news studio"
+
+
+def _match_topic_prop(scene: dict) -> Optional[str]:
+    """Match the best bundled prop based on actual scene content BEFORE checking visual name."""
+    text = f"{scene.get('tag', '')} {scene.get('headline', '')} {scene.get('narration', '')} {scene.get('image_query', '')}".lower()
+    for terms, prop_name, _q in TOPIC_RULES:
+        if _has_term(text, terms):
+            return prop_name
+    return VISUAL_TO_PROP.get(str(scene.get("visual", "")).strip())
 
 
 def _fetch_pexels_photo(query: str, cache_dir: Path) -> Optional[Path]:
@@ -66,7 +121,6 @@ def _fetch_pexels_photo(query: str, cache_dir: Path) -> Optional[Path]:
             raw = img_resp.read()
         cache_dir.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(raw)
-        # Validate image opens cleanly
         with Image.open(dest) as im:
             im.verify()
         return dest
@@ -75,32 +129,20 @@ def _fetch_pexels_photo(query: str, cache_dir: Path) -> Optional[Path]:
 
 
 def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], str]:
-    """Return (image_path, source_label) for a scene using Pexels first, then bundled props."""
+    """Return (image_path, source_label) matched directly to the scene's actual news topic."""
     visual = str(scene.get("visual", "")).strip()
-    if visual in ("meme_pop", "interactive_poll"):
+    if visual in INTERACTIVE_ONLY_VISUALS:
         return None, ""
 
-    query = str(scene.get("image_query") or DEFAULT_PEXELS_QUERIES.get(visual, "")).strip()
+    query = _extract_topic_query(scene)
     if query:
         pexels_path = _fetch_pexels_photo(query, work_dir)
         if pexels_path is not None:
             return pexels_path, "Photo: Pexels"
 
-    prop_name = VISUAL_TO_PROP.get(visual)
-    if not prop_name:
-        tag_low = f"{scene.get('tag', '')} {scene.get('headline', '')}".lower()
-        if any(k in tag_low for k in ("ipl", "cricket", "bcci", "wicket", "auction")):
-            prop_name = "cricket_ipl.png"
-        elif any(k in tag_low for k in ("world", "geo", "us", "china", "russia", "g20", "trade")):
-            prop_name = "geo_globe.png"
-        elif any(k in tag_low for k in ("market", "sensex", "nifty", "economy", "rupee", "rbi")):
-            prop_name = "economy_chart.png"
-        elif any(k in tag_low for k in ("ai", "tech", "cloud", "microsoft", "isro")):
-            prop_name = "tech_cloud.png"
-        else:
-            prop_name = "india_news.png"
-
+    prop_name = _match_topic_prop(scene) or "breaking_alert.png"
     prop_path = PROPS_DIR / prop_name
     if prop_path.exists():
         return prop_path, ""
-    return None, ""
+    fallback = PROPS_DIR / "breaking_alert.png"
+    return (fallback, "") if fallback.exists() else (None, "")

@@ -185,10 +185,22 @@ class V2PipelineTests(unittest.TestCase):
             )
             self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 10_000)
 
-            prop_path, credit = resolve_scene_image({"visual": "cricket_ipl"}, tmp_path)
+            prop_path, credit = resolve_scene_image({"visual": "cricket_ipl", "headline": "THREE MASSIVE IPL UPDATES"}, tmp_path)
             self.assertIsNotNone(prop_path)
-            self.assertTrue(prop_path.exists())
+            self.assertEqual(prop_path.name, "cricket_ipl.png")
             self.assertEqual(credit, "")
+
+            # Topic-first matching: schedule story shouldn't show economy stock chart even if LLM picked economy_chart
+            sched_path, _ = resolve_scene_image(
+                {"visual": "economy_chart", "tag": "SCHEDULE", "headline": "IPL 2027 DATES MARCH 27"},
+                tmp_path,
+            )
+            self.assertIsNotNone(sched_path)
+            self.assertEqual(sched_path.name, "calendar_schedule.png")
+
+            # Interactive counter keeps its animated counter ring rather than static prop
+            cnt_path, _ = resolve_scene_image({"visual": "counter", "headline": "28 CRORE BID"}, tmp_path)
+            self.assertIsNone(cnt_path)
 
     def test_free_llm_fallback_and_language_switch(self) -> None:
         def fail_one(_prompt: str) -> str:
