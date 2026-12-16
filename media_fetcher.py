@@ -93,6 +93,45 @@ def _match_topic_prop(scene: dict) -> Optional[str]:
     return VISUAL_TO_PROP.get(str(scene.get("visual", "")).strip())
 
 
+def _download_valid_image(img_url: str, dest: Path) -> Optional[Path]:
+    try:
+        req = urllib.request.Request(img_url, headers={"User-Agent": "DailyNewsReels/2.0 (https://github.com)"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+        with Image.open(dest) as im:
+            im.verify()
+        return dest
+    except Exception:
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        return None
+
+
+def _fetch_pixabay_photo(query: str, cache_dir: Path) -> Optional[Path]:
+    api_key = os.getenv("PIXABAY_API_KEY", "").strip()
+    if not api_key or not query:
+        return None
+    slug = hashlib.sha1(query.encode("utf-8")).hexdigest()[:12]
+    dest = cache_dir / f"pixabay_{slug}.jpg"
+    if dest.exists() and dest.stat().st_size > 2000:
+        return dest
+    try:
+        q = urllib.parse.quote_plus(query)
+        url = f"https://pixabay.com/api/?key={api_key}&q={q}&image_type=photo&orientation=horizontal&safesearch=true&per_page=3"
+        req = urllib.request.Request(url, headers={"User-Agent": "DailyNewsReels/2.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        hits = data.get("hits", [])
+        if not hits:
+            return None
+        img_url = hits[0].get("webformatURL") or hits[0].get("largeImageURL")
+        return _download_valid_image(img_url, dest) if img_url else None
+    except Exception:
+        return None
+
+
 def _fetch_pexels_photo(query: str, cache_dir: Path) -> Optional[Path]:
     api_key = os.getenv("PEXELS_API_KEY", "").strip()
     if not api_key or not query:
@@ -114,16 +153,35 @@ def _fetch_pexels_photo(query: str, cache_dir: Path) -> Optional[Path]:
         if not photos:
             return None
         img_url = photos[0].get("src", {}).get("large") or photos[0].get("src", {}).get("medium")
-        if not img_url:
-            return None
-        img_req = urllib.request.Request(img_url, headers={"User-Agent": "DailyNewsReels/2.0"})
-        with urllib.request.urlopen(img_req, timeout=15) as img_resp:
-            raw = img_resp.read()
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(raw)
-        with Image.open(dest) as im:
-            im.verify()
+        return _download_valid_image(img_url, dest) if img_url else None
+    except Exception:
+        return None
+
+
+def _fetch_openverse_cc0(query: str, cache_dir: Path) -> Optional[Path]:
+    """Fetch strictly CC0 / Public Domain images from Openverse (zero API key required)."""
+    if not query or os.getenv("ENABLE_OPENVERSE_CC0", "true").strip().lower() in ("0", "false", "no"):
+        return None
+    slug = hashlib.sha1(query.encode("utf-8")).hexdigest()[:12]
+    dest = cache_dir / f"openverse_{slug}.jpg"
+    if dest.exists() and dest.stat().st_size > 2000:
         return dest
+    try:
+        q = urllib.parse.quote_plus(query)
+        url = f"https://api.openverse.org/v1/images/?q={q}&license=cc0,pdm&page_size=5"
+        req = urllib.request.Request(url, headers={"User-Agent": "DailyNewsReels/2.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for item in data.get("results", []):
+            lic = str(item.get("license", "")).lower()
+            if lic not in ("cc0", "pdm"):
+                continue
+            for candidate_url in (item.get("thumbnail"), item.get("url")):
+                if candidate_url:
+                    saved = _download_valid_image(candidate_url, dest)
+                    if saved is not None:
+                        return saved
+        return None
     except Exception:
         return None
 
@@ -136,9 +194,17 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
 
     query = _extract_topic_query(scene)
     if query:
+        pixabay_path = _fetch_pixabay_photo(query, work_dir)
+        if pixabay_path is not None:
+            return pixabay_path, "Photo: Pixabay"
+
         pexels_path = _fetch_pexels_photo(query, work_dir)
         if pexels_path is not None:
             return pexels_path, "Photo: Pexels"
+
+        openverse_path = _fetch_openverse_cc0(query, work_dir)
+        if openverse_path is not None:
+            return openverse_path, "Photo: Openverse CC0"
 
     prop_name = _match_topic_prop(scene) or "breaking_alert.png"
     prop_path = PROPS_DIR / prop_name
