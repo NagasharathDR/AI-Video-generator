@@ -216,6 +216,21 @@ class V2PipelineTests(unittest.TestCase):
             self.assertGreaterEqual(len(sanitized["verification"]["fact_checks"]), 3)
             verify_story(sanitized)
 
+            # Verify JSON trailing-comma repair + per-provider retry on first bad response
+            calls = {"n": 0}
+
+            def flaky_gemini(_prompt: str) -> str:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return "{bad json"
+                return '{"title": "OK", "scenes": [],}'
+
+            with patch.object(llm_brain, "PROVIDERS", [("Gemini Free", flaky_gemini)]):
+                parsed, prov = llm_brain.call_free_llm_json("test")
+                self.assertEqual(prov, "Gemini Free")
+                self.assertEqual(parsed["title"], "OK")
+                self.assertEqual(calls["n"], 2)
+
     def test_bot_chat_routing_and_digest_history_logging(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

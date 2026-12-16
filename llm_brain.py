@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -107,9 +108,22 @@ def _extract_json(text: str) -> dict:
         cleaned = fence.group(1)
     start = cleaned.find("{")
     end = cleaned.rfind("}")
+def _extract_json(text: str) -> dict:
+    cleaned = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
+    if fence:
+        cleaned = fence.group(1)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
     if start != -1 and end != -1:
         cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        # Repair common minor LLM JSON slips (trailing commas, smart quotes)
+        repaired = re.sub(r",(\s*[}\]])", r"\1", cleaned)
+        repaired = repaired.replace("\u201c", '\\"').replace("\u201d", '\\"')
+        return json.loads(repaired)
 
 
 def _post_json(url: str, payload: dict, headers: Dict[str, str], timeout: int = 45) -> dict:
@@ -128,7 +142,7 @@ def _call_gemini(prompt: str) -> str:
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"},
+        "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096, "responseMimeType": "application/json"},
     }
     data = _post_json(url, payload, headers={})
     return data["candidates"][0]["content"]["parts"][0]["text"]
@@ -189,18 +203,30 @@ PROVIDERS = [
 
 
 def call_free_llm_json(prompt: str) -> Tuple[dict, str]:
-    """Try configured free LLM providers in order and return (parsed_json, provider_name)."""
+    """Try configured free LLM providers in order with transient/JSON retry."""
     errors: List[str] = []
     for name, fn in PROVIDERS:
-        try:
-            raw = fn(prompt)
-            parsed = _extract_json(raw)
-            return parsed, name
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode(errors="ignore")[:220]
-            errors.append(f"{name}: HTTP {exc.code} {detail}")
-        except Exception as exc:
-            errors.append(f"{name}: {exc}")
+        last_err = ""
+        for attempt in range(2):
+            try:
+                cur_prompt = prompt if attempt == 0 else (
+                    prompt + "\n\nCRITICAL: Return strictly valid RFC-8599 JSON with double-quoted keys, escaped newlines (\\n), and zero trailing commas."
+                )
+                raw = fn(cur_prompt)
+                parsed = _extract_json(raw)
+                return parsed, name
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode(errors="ignore")[:220]
+                last_err = f"{name}: HTTP {exc.code} {detail}"
+                if exc.code in (400, 401, 403, 404):
+                    break
+            except Exception as exc:
+                last_err = f"{name}: {exc}"
+                if "not set" in str(exc):
+                    break
+            time.sleep(1.2)
+        if last_err:
+            errors.append(last_err)
     raise LLMError("All LLM providers failed: " + " | ".join(errors))
 
 
