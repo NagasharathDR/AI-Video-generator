@@ -6,6 +6,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -19,7 +20,7 @@ from typing import Any, Dict, List, Optional
 from audio_engine import build_audio_track, normalize_language
 from fetch_news import fetch_topic_context, fetch_verified_candidates
 from history_store import HistoryStore
-from llm_brain import detect_language_from_text, pick_and_write_story, revise_story
+from llm_brain import detect_language_from_text, pick_and_write_story, revise_story, select_diverse_pool
 from publishers.manager import publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
@@ -73,6 +74,15 @@ class TelegramClient:
     def edit_message(self, chat_id: str, message_id: int, text: str) -> None:
         try:
             self.call("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": text[:4000]})
+        except Exception:
+            pass
+
+    def edit_reply_markup(self, chat_id: str, message_id: int, reply_markup: dict) -> None:
+        try:
+            self.call(
+                "editMessageReplyMarkup",
+                {"chat_id": chat_id, "message_id": message_id, "reply_markup": reply_markup},
+            )
         except Exception:
             pass
 
@@ -257,14 +267,102 @@ class BotController:
         self.busy = False
         self.current_stage = "Idle"
         self.default_language = normalize_language(os.getenv("REEL_LANGUAGE", "en"))
-        self.default_story_count = int(os.getenv("REEL_STORY_COUNT", "3"))
+        self.default_story_count = int(os.getenv("REEL_STORY_COUNT", "5"))
+        self.min_stories = int(os.getenv("REEL_MIN_STORIES", "5"))
+        self.pending_pool: List[dict] = []
+        self.selected_indices: set[int] = set()
+        self.pending_language: str = self.default_language
+        self.menu_msg_id: Optional[int] = None
 
-    def _notify(self, text: str) -> Optional[int]:
+    def _notify(self, text: str, reply_markup: Optional[dict] = None) -> Optional[int]:
         if self.tg and self.chat_id:
-            resp = self.tg.send_message(self.chat_id, text)
+            resp = self.tg.send_message(self.chat_id, text, reply_markup=reply_markup)
             return resp.get("result", {}).get("message_id")
         print(f"[TG] {text}", flush=True)
         return None
+
+    def _build_selection_keyboard(self) -> dict:
+        rows: List[List[dict]] = []
+        n = len(self.pending_pool)
+        for start in (0, 5):
+            row = []
+            for idx in range(start, min(start + 5, n)):
+                mark = "☑" if idx in self.selected_indices else "☐"
+                row.append({"text": f"{mark} {idx + 1}", "callback_data": f"sel:toggle:{idx}"})
+            if row:
+                rows.append(row)
+        rows.append(
+            [
+                {"text": f"Auto Top {self.min_stories}", "callback_data": "sel:auto5"},
+                {"text": "Clear", "callback_data": "sel:clear"},
+                {"text": "Refresh", "callback_data": "sel:refresh"},
+            ]
+        )
+        sel_cnt = len(self.selected_indices)
+        gen_label = (
+            f"Generate Video ({sel_cnt} selected)"
+            if sel_cnt >= self.min_stories
+            else f"Generate Video ({sel_cnt}/{self.min_stories} min)"
+        )
+        rows.append([{"text": gen_label, "callback_data": "sel:generate"}])
+        return {"inline_keyboard": rows}
+
+    def present_news_menu(self, category_hint: Optional[str] = None, language: Optional[str] = None) -> None:
+        """Fetch top verified stories and present an interactive multi-select checklist."""
+        lang = normalize_language(language or self.default_language)
+        with self.lock:
+            self.pending_language = lang
+            self._notify(f"Fetching latest verified news across India, Geopolitics, Tech & IPL ({lang.upper()})...")
+            candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
+            pool = select_diverse_pool(candidates, skip_titles=self.skipped_titles, category_hint=category_hint, limit=10)
+            if not pool:
+                self._notify("No new 2+ source corroborated stories found right now.")
+                return
+            self.pending_pool = pool
+            self.selected_indices.clear()
+            lines = [f"Pick at least {self.min_stories} stories for your {lang.upper()} video (tap numbers below or reply e.g. '1 3 5 7 9'):\n"]
+            for idx, item in enumerate(pool):
+                lines.append(f"{idx + 1}. [{item.get('category', 'News')}] {item['headline']} ({item.get('source_count', 2)} sources)")
+            self.menu_msg_id = self._notify("\n".join(lines), reply_markup=self._build_selection_keyboard())
+
+    def toggle_selection(self, idx: int) -> str:
+        if idx < 0 or idx >= len(self.pending_pool):
+            return "Invalid story number."
+        if idx in self.selected_indices:
+            self.selected_indices.remove(idx)
+        else:
+            self.selected_indices.add(idx)
+        if self.tg and self.chat_id and self.menu_msg_id is not None:
+            self.tg.edit_reply_markup(self.chat_id, self.menu_msg_id, self._build_selection_keyboard())
+        return f"Selected {len(self.selected_indices)}/{self.min_stories} min"
+
+    def generate_from_selection(self, style: str = "lively conversational broadcast") -> None:
+        """Render video strictly from the user's >=5 selected stories."""
+        if len(self.selected_indices) < self.min_stories:
+            self._notify(f"Please select at least {self.min_stories} stories first (currently {len(self.selected_indices)}/{self.min_stories}).")
+            return
+        chosen = [self.pending_pool[i] for i in sorted(self.selected_indices) if 0 <= i < len(self.pending_pool)]
+        lang = self.pending_language
+        with self.lock:
+            with _ProgressTracker(self, f"1/4 Scripting your {len(chosen)} selected stories via Free LLM ({lang.upper()})...") as tracker:
+                candidates = (
+                    json.loads(CANDIDATES_PATH.read_text(encoding="utf-8"))
+                    if CANDIDATES_PATH.exists()
+                    else {"corroborated_stories": chosen}
+                )
+                story, provider = pick_and_write_story(
+                    candidates_payload=candidates,
+                    style=style,
+                    handle=self.handle,
+                    language=lang,
+                    story_count=len(chosen),
+                    selected_candidates=chosen,
+                )
+                tracker.update(f"2/4 Picked '{story.get('title')}' ({provider}). Preparing audio...")
+                report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
+                tracker.update("4/4 Uploading finished Reel to Telegram...")
+                self._deliver_preview(story, report_lines, provider)
+                tracker.update("Done! Review your video below.")
 
     def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
         """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
@@ -324,12 +422,13 @@ class BotController:
 
         if low in ("/start", "/help", "help"):
             self._notify(
-                "Daily Reel Bot V2 Ready!\n"
-                "- /new (3-story digest), /new 4 (4 stories), /new single (1 deep-dive)\n"
+                "Daily Reel Bot V3 Ready!\n"
+                "- /new (multi-select news checklist, min 5 stories)\n"
                 "- /new hindi | /new kannada | /new tamil | /new telugu\n"
+                "- /new auto (auto-pick top 5), /new single (1 deep-dive)\n"
                 "- /status: Check current draft or live background progress\n"
-                "- Reply to edit ('make it funnier', 'translate to Hindi', 'single host')\n"
-                "- Reply 'next news' to skip covered stories, or 'post' / tap Post All"
+                "- Reply with numbers (e.g. '1 3 5 7 9') or edit ('translate to Hindi', 'make it funnier')\n"
+                "- Reply 'post' (or tap Post All) to approve & log/publish"
             )
             return
 
@@ -345,13 +444,35 @@ class BotController:
         if low.startswith("/new"):
             arg = cmd[4:].strip()
             lang = detect_language_from_text(arg)
-            count = 1 if "single" in arg.lower() else (4 if "4" in arg else None)
+            arg_low = arg.lower()
+            is_auto = "auto" in arg_low or "single" in arg_low
+            count = 1 if "single" in arg_low else (self.min_stories if "auto" in arg_low else None)
             cleaned_hint = arg
-            for token in ("hindi", "kannada", "tamil", "telugu", "english", "single", "4"):
-                cleaned_hint = cleaned_hint.replace(token, "").replace(token.title(), "")
+            for token in ("hindi", "kannada", "tamil", "telugu", "english", "single", "auto"):
+                cleaned_hint = re.sub(rf"\b{token}\b", "", cleaned_hint, flags=re.IGNORECASE)
             hint = cleaned_hint.strip() or None
-            self.generate_and_send(category_hint=hint, language=lang, story_count=count)
+            if is_auto:
+                self.generate_and_send(category_hint=hint, language=lang, story_count=count)
+            else:
+                self.present_news_menu(category_hint=hint, language=lang)
             return
+
+        # Support direct number selection in chat when checklist is open (e.g. '1, 3, 5, 7, 9')
+        if self.pending_pool and re.fullmatch(r"[\d\s,]+", cmd):
+            nums = [int(n) - 1 for n in re.findall(r"\d+", cmd)]
+            valid = [n for n in dict.fromkeys(nums) if 0 <= n < len(self.pending_pool)]
+            if valid:
+                self.selected_indices = set(valid)
+                if self.tg and self.chat_id and self.menu_msg_id is not None:
+                    self.tg.edit_reply_markup(self.chat_id, self.menu_msg_id, self._build_selection_keyboard())
+                if len(self.selected_indices) >= self.min_stories:
+                    self.generate_from_selection()
+                else:
+                    self._notify(
+                        f"Selected {len(self.selected_indices)}/{self.min_stories} stories. "
+                        f"Pick at least {self.min_stories - len(self.selected_indices)} more."
+                    )
+                return
 
         if low in ("post", "ok post", "approve", "publish", "ok"):
             self.approve_and_post()
@@ -364,7 +485,7 @@ class BotController:
                     for st_title in cur.get("story_titles") or [cur.get("title", "")]:
                         if st_title:
                             self.skipped_titles.append(st_title)
-            self.generate_and_send()
+            self.present_news_menu()
             return
 
         # Free-form chat edit via Free LLM
@@ -445,7 +566,7 @@ def _scheduler_loop(controller: BotController, stop_event: threading.Event) -> N
                 state["last_slot"] = slot_key
                 STATE_PATH.write_text(json.dumps(state), encoding="utf-8")
                 try:
-                    controller.generate_and_send()
+                    controller.present_news_menu()
                 except Exception as exc:
                     controller._notify(f"Scheduled run failed: {exc}")
         stop_event.wait(20.0)
@@ -471,24 +592,55 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                         cb_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
                         if cb_chat != controller.chat_id:
                             continue
-                        tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Got it! Working in background..."})
                         action = cb.get("data", "")
-                        if action == "action:post":
-                            controller.run_in_background(controller.approve_and_post)
-                        elif action == "action:next":
-                            controller.run_in_background(controller.handle_chat_command, "next news")
-                        elif action == "action:funny":
-                            controller.run_in_background(controller.handle_chat_command, "make it funnier with punchy comedy reactions")
-                        elif action == "action:serious":
-                            controller.run_in_background(controller.handle_chat_command, "rewrite in a crisp serious news tone")
-                        elif action == "action:cricket":
-                            controller.run_in_background(controller.generate_and_send, category_hint="Cricket/IPL")
-                        elif action == "action:single":
-                            controller.run_in_background(controller.generate_and_send, story_count=1)
-                        elif action.startswith("lang:"):
-                            target_code = action.split(":", 1)[1]
-                            lang_name = {"en": "English", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "te": "Telugu"}.get(target_code, "English")
-                            controller.run_in_background(controller.handle_chat_command, f"translate the whole video into {lang_name}")
+                        if action.startswith("sel:toggle:"):
+                            idx = int(action.split(":")[-1])
+                            toast = controller.toggle_selection(idx)
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": toast})
+                        elif action == "sel:clear":
+                            controller.selected_indices.clear()
+                            if controller.menu_msg_id is not None:
+                                tg.edit_reply_markup(controller.chat_id, controller.menu_msg_id, controller._build_selection_keyboard())
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Selection cleared"})
+                        elif action == "sel:auto5":
+                            controller.selected_indices = set(range(min(controller.min_stories, len(controller.pending_pool))))
+                            if controller.menu_msg_id is not None:
+                                tg.edit_reply_markup(controller.chat_id, controller.menu_msg_id, controller._build_selection_keyboard())
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": f"Picked top {len(controller.selected_indices)} — tap Generate Video!"})
+                        elif action == "sel:refresh":
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Refreshing news..."})
+                            controller.run_in_background(controller.present_news_menu)
+                        elif action == "sel:generate":
+                            if len(controller.selected_indices) < controller.min_stories:
+                                tg.call(
+                                    "answerCallbackQuery",
+                                    {
+                                        "callback_query_id": cb["id"],
+                                        "text": f"Select at least {controller.min_stories} stories ({len(controller.selected_indices)}/{controller.min_stories})",
+                                        "show_alert": True,
+                                    },
+                                )
+                            else:
+                                tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Generating your video in background..."})
+                                controller.run_in_background(controller.generate_from_selection)
+                        else:
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Got it! Working in background..."})
+                            if action == "action:post":
+                                controller.run_in_background(controller.approve_and_post)
+                            elif action == "action:next":
+                                controller.run_in_background(controller.handle_chat_command, "next news")
+                            elif action == "action:funny":
+                                controller.run_in_background(controller.handle_chat_command, "make it funnier with punchy comedy reactions")
+                            elif action == "action:serious":
+                                controller.run_in_background(controller.handle_chat_command, "rewrite in a crisp serious news tone")
+                            elif action == "action:cricket":
+                                controller.run_in_background(controller.present_news_menu, category_hint="Cricket/IPL")
+                            elif action == "action:single":
+                                controller.run_in_background(controller.generate_and_send, story_count=1)
+                            elif action.startswith("lang:"):
+                                target_code = action.split(":", 1)[1]
+                                lang_name = {"en": "English", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "te": "Telugu"}.get(target_code, "English")
+                                controller.run_in_background(controller.handle_chat_command, f"translate the whole video into {lang_name}")
                     elif msg:
                         msg_chat = str(msg.get("chat", {}).get("id", ""))
                         if msg_chat != controller.chat_id:

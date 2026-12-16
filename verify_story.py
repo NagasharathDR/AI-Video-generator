@@ -68,7 +68,7 @@ def verify_story(story: dict, max_age_hours: int = 36, allow_stale: bool = False
 
     fact_checks = ver.get("fact_checks", [])
     story_titles = story.get("story_titles", [])
-    min_facts = min(len(story_titles), 3) if isinstance(story_titles, list) and len(story_titles) >= 2 else 1
+    min_facts = len(story_titles) if isinstance(story_titles, list) and len(story_titles) >= 2 else 1
     if not isinstance(fact_checks, list) or len(fact_checks) < min_facts:
         raise VerificationError(
             f"Include at least {min_facts} explicit 'verification.fact_checks' entries confirming covered stories."

@@ -173,16 +173,27 @@ class V2PipelineTests(unittest.TestCase):
             self.assertIn("Nirmala UI", ass_txt)
             self.assertIn("आईपीएल नीलामी", ass_txt)
 
+            five_story = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            five_story["story_titles"] = [f"Story {i}" for i in range(1, 6)]
+            five_story["verification"]["fact_checks"] = [
+                {"claim": f"Claim {i}", "confirmed_by": "ESPNcricinfo & The Hindu"} for i in range(1, 6)
+            ]
+            five_story["scenes"] = (five_story["scenes"] * 3)[:8]
+            eight_audios = [
+                SceneAudio(index=i, start=i * 0.18, duration=0.18, words=[WordTiming("news", i * 0.18 + 0.02, i * 0.18 + 0.12)])
+                for i in range(8)
+            ]
             out_mp4 = tmp_path / "out" / "smoke.mp4"
-            render_video(
-                story=SAMPLE_DIGEST_STORY,
-                scene_audios=scene_audios,
-                total_duration=1.5,
-                mixed_wav=wav_path,
-                out_mp4=out_mp4,
-                voice_env=[0.4] * 45,
-                preview_dir=tmp_path / "out",
-            )
+            with patch("media_fetcher._fetch_openverse_cc0", return_value=None):
+                render_video(
+                    story=five_story,
+                    scene_audios=eight_audios,
+                    total_duration=1.44,
+                    mixed_wav=wav_path,
+                    out_mp4=out_mp4,
+                    voice_env=[0.4] * 45,
+                    preview_dir=tmp_path / "out",
+                )
             self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 10_000)
 
             with patch("media_fetcher._fetch_openverse_cc0", return_value=None):
@@ -257,11 +268,41 @@ class V2PipelineTests(unittest.TestCase):
             video_path = tmp_path / "reel.mp4"
             history_path = tmp_path / "history.json"
             cand_path = tmp_path / "candidates.json"
-            cand_path.write_text(json.dumps(SAMPLE_CANDIDATES), encoding="utf-8")
+
+            seven_cands = {
+                "corroborated_count": 7,
+                "corroborated_stories": [
+                    {
+                        "headline": f"Verified Headline {i}",
+                        "category": "India" if i % 2 else "Cricket/IPL",
+                        "source_count": 2,
+                        "min_age_hours": 1.0,
+                        "weight_score": 90.0 - i,
+                        "sources": [
+                            {"source": "ESPNcricinfo", "title": f"H{i}", "link": f"https://espncricinfo.com/{i}"},
+                            {"source": "The Hindu", "title": f"H{i}", "link": f"https://thehindu.com/{i}"},
+                        ],
+                    }
+                    for i in range(1, 8)
+                ],
+            }
+            cand_path.write_text(json.dumps(seven_cands), encoding="utf-8")
+
+            five_digest = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            five_digest["story_titles"] = [f"Verified Headline {i}" for i in (1, 3, 5, 6, 7)]
+            five_digest["verification"]["fact_checks"] = [
+                {"claim": f"Claim {i}", "confirmed_by": "ESPNcricinfo & The Hindu"} for i in range(1, 6)
+            ]
 
             notes: list[str] = []
+            captured_selected: list[list[dict]] = []
             bot = BotController(tg=None, chat_id="")
-            bot._notify = notes.append  # type: ignore[method-assign]
+            bot._notify = lambda text, reply_markup=None: notes.append(text)  # type: ignore[method-assign]
+
+            def fake_pick(**kwargs):
+                if kwargs.get("selected_candidates"):
+                    captured_selected.append(kwargs["selected_candidates"])
+                return five_digest, "Gemini Free"
 
             def fake_render(st: dict, progress_cb=None) -> list[str]:
                 if progress_cb:
@@ -275,13 +316,27 @@ class V2PipelineTests(unittest.TestCase):
                 patch("telegram_bot.VIDEO_PATH", video_path),
                 patch("telegram_bot.HISTORY_PATH", history_path),
                 patch("telegram_bot.CANDIDATES_PATH", cand_path),
-                patch("telegram_bot.fetch_verified_candidates", return_value=SAMPLE_CANDIDATES),
-                patch("telegram_bot.pick_and_write_story", return_value=(SAMPLE_DIGEST_STORY, "Gemini Free")),
-                patch("telegram_bot.revise_story", return_value=(SAMPLE_DIGEST_STORY, "Groq Free")),
+                patch("telegram_bot.fetch_verified_candidates", return_value=seven_cands),
+                patch("telegram_bot.pick_and_write_story", side_effect=fake_pick),
+                patch("telegram_bot.revise_story", return_value=(five_digest, "Groq Free")),
                 patch("telegram_bot.render_verified_story", side_effect=fake_render),
             ):
+                # 1) /new opens multi-select checklist without rendering yet
                 bot.handle_chat_command("/new")
+                self.assertEqual(len(bot.pending_pool), 7)
+                self.assertFalse(video_path.exists())
+
+                # 2) Selecting fewer than 5 stories blocks generation and asks for more
+                bot.handle_chat_command("1 2 3")
+                self.assertFalse(video_path.exists())
+                self.assertTrue(any("Pick at least 2 more" in n for n in notes))
+
+                # 3) Selecting 5 stories triggers generation using those exact 5 items
+                bot.handle_chat_command("1 3 5 6 7")
                 self.assertTrue(video_path.exists())
+                self.assertEqual([c["headline"] for c in captured_selected[0]], five_digest["story_titles"])
+
+                # 4) Background chat rewrite works cleanly
                 bot.run_in_background(bot.handle_chat_command, "translate to hindi")
                 for _ in range(40):
                     if not bot.busy:
@@ -291,7 +346,7 @@ class V2PipelineTests(unittest.TestCase):
                 bot.handle_chat_command("post")
 
             hist = HistoryStore(history_path)
-            self.assertEqual(len(hist.entries), 3)
+            self.assertEqual(len(hist.entries), 5)
 
 
 if __name__ == "__main__":

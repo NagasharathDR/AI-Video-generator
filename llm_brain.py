@@ -150,13 +150,13 @@ def _call_gemini(prompt: str) -> str:
         if model.startswith("gemma-"):
             payload = {
                 "contents": [{"role": "user", "parts": [{"text": f"{SYSTEM_PROMPT}\n\n{prompt}"}]}],
-                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096},
+                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 6144},
             }
         else:
             payload = {
                 "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 4096, "responseMimeType": "application/json"},
+                "generationConfig": {"temperature": 0.5, "maxOutputTokens": 6144, "responseMimeType": "application/json"},
             }
         try:
             data = _post_json(url, payload, headers={})
@@ -301,7 +301,7 @@ def _sanitize_story(
 
     cands = chosen_candidates or []
     if not story.get("story_titles"):
-        story["story_titles"] = [c["headline"] for c in cands[:3]] if cands else [story.get("title", "")]
+        story["story_titles"] = [c["headline"] for c in cands] if cands else [story.get("title", "")]
 
     ver = story.setdefault("verification", {})
     ver["verified"] = True
@@ -311,12 +311,12 @@ def _sanitize_story(
         for c in cands:
             for s in c.get("sources", []):
                 merged_sources.append({"name": s["source"], "url": s["link"], "checked": True})
-        ver["sources"] = merged_sources[:5]
+        ver["sources"] = merged_sources[:10]
     fact_checks = [
         fc for fc in ver.get("fact_checks", [])
         if isinstance(fc, dict) and str(fc.get("claim", "")).strip() and str(fc.get("confirmed_by", "")).strip()
     ]
-    needed = min(len(story["story_titles"]), 3) if len(story["story_titles"]) >= 2 else 1
+    needed = len(story["story_titles"]) if len(story["story_titles"]) >= 2 else 1
     existing_claims = {fc["claim"].lower() for fc in fact_checks}
     for c in cands:
         if len(fact_checks) >= needed:
@@ -359,18 +359,8 @@ def detect_language_from_text(text: str) -> str | None:
     return None
 
 
-def pick_and_write_story(
-    candidates_payload: dict,
-    style: str = "lively conversational broadcast",
-    handle: str = "@dailyindiabrief",
-    category_hint: str | None = None,
-    skip_titles: List[str] | None = None,
-    language: str = "en",
-    story_count: int = 3,
-    voice_mode: str = "dual_host",
-) -> Tuple[dict, str]:
-    """Select the top 3-4 (or 1) non-repeating stories and write story.json in one language."""
-    lang = normalize_language(language)
+def select_diverse_pool(candidates_payload: dict, skip_titles: List[str] | None = None, category_hint: str | None = None, limit: int = 12) -> List[dict]:
+    """Return a category-diverse list of non-repeating corroborated stories."""
     stories = candidates_payload.get("corroborated_stories", [])
     skip_set = {t.lower().strip() for t in (skip_titles or [])}
     filtered = [s for s in stories if s["headline"].lower().strip() not in skip_set]
@@ -380,29 +370,56 @@ def pick_and_write_story(
             filtered = cat_matches
     if not filtered:
         filtered = stories
-    if not filtered:
-        raise LLMError("No corroborated non-repeating news candidates available.")
-
-    # Build a category-diverse high-weight pool so one topic doesn't crowd out the digest
     if category_hint:
-        top_pool = filtered[:10]
-    else:
-        top_pool = []
-        seen_hl = set()
-        for cat in ("India", "Tech/Business", "Geopolitics", "Cricket/IPL"):
-            cat_items = [s for s in filtered if s.get("category") == cat][:3]
-            for it in cat_items:
-                if it["headline"] not in seen_hl:
-                    top_pool.append(it)
-                    seen_hl.add(it["headline"])
-        for it in filtered:
-            if len(top_pool) >= 12:
-                break
+        return filtered[:limit]
+
+    pool: List[dict] = []
+    seen_hl = set()
+    for cat in ("India", "Tech/Business", "Geopolitics", "Cricket/IPL"):
+        for it in [s for s in filtered if s.get("category") == cat][:3]:
             if it["headline"] not in seen_hl:
-                top_pool.append(it)
+                pool.append(it)
                 seen_hl.add(it["headline"])
-        top_pool.sort(key=lambda s: s["weight_score"], reverse=True)
-    count = max(1, min(4, story_count))
+    for it in filtered:
+        if len(pool) >= limit:
+            break
+        if it["headline"] not in seen_hl:
+            pool.append(it)
+            seen_hl.add(it["headline"])
+    pool.sort(key=lambda s: s["weight_score"], reverse=True)
+    return pool[:limit]
+
+
+def pick_and_write_story(
+    candidates_payload: dict,
+    style: str = "lively conversational broadcast",
+    handle: str = "@dailyindiabrief",
+    category_hint: str | None = None,
+    skip_titles: List[str] | None = None,
+    language: str = "en",
+    story_count: int = 5,
+    voice_mode: str = "dual_host",
+    selected_candidates: List[dict] | None = None,
+) -> Tuple[dict, str]:
+    """Write story.json from user-selected 5+ stories or auto-selected diverse pool."""
+    lang = normalize_language(language)
+    if selected_candidates:
+        top_pool = selected_candidates
+        count = len(selected_candidates)
+        selection_rule = (
+            f"Cover EVERY SINGLE ONE of these {count} user-selected stories in order "
+            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene, keeping total video ~55-65s)."
+        )
+    else:
+        top_pool = select_diverse_pool(candidates_payload, skip_titles=skip_titles, category_hint=category_hint, limit=12)
+        if not top_pool:
+            raise LLMError("No corroborated non-repeating news candidates available.")
+        count = max(1, min(8, story_count))
+        selection_rule = (
+            f"Select the TOP {count} distinct, highest-weight, non-repeating stories from this verified pool "
+            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene)."
+        )
+
     today_label = datetime.now().strftime("%b %d, %Y").upper()
     lang_desc = LANGUAGE_LABELS.get(lang, LANGUAGE_LABELS["en"])
     prompt = (
@@ -412,8 +429,9 @@ def pick_and_write_story(
         f"Number of stories to cover in this single Reel: {count}\n"
         f"Channel handle: {handle}\n"
         f"Requested tone/style: {style}\n"
-        f"Category preference: {category_hint or 'Top attention-grabbing stories across India, Geopolitics, IPL, and India Cricket'}\n\n"
-        f"Select the TOP {count} distinct, highest-weight, non-repeating stories from this verified pool and write the complete Reel JSON:\n"
+        f"Category preference: {category_hint or 'Top attention-grabbing stories across India, Tech/Business, Geopolitics, and Cricket/IPL'}\n\n"
+        f"{selection_rule}\n"
+        f"Provide {count} entries in story_titles and {count} entries in verification.fact_checks.\n"
         f"{json.dumps(top_pool, indent=2, ensure_ascii=False)}"
     )
     story, provider = call_free_llm_json(prompt)

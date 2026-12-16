@@ -647,25 +647,28 @@ def render_video(
         draw.rectangle([72, 74, WIDTH - 72, 84], fill=(255, 255, 255, 40))
         draw.rectangle([72, 74, 72 + int((WIDTH - 144) * prog_ratio), 84], fill=(*accent, 240))
 
-        # Header pill + Story Stepper (1 · 2 · 3 · ...)
-        draw.rounded_rectangle([72, 110, 620, 164], radius=27, fill=(14, 20, 38, 220), outline=(*accent, 120), width=2)
+        # Header pill + Compact Story Stepper (supports up to 10 scenes cleanly)
+        draw.rounded_rectangle([72, 110, 540, 164], radius=27, fill=(14, 20, 38, 220), outline=(*accent, 120), width=2)
         draw.ellipse([96, 127, 116, 147], fill=(239, 68, 68, 240))
         if not use_ass_headlines:
-            draw.text((362, 137), date_label, font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
+            draw.text((326, 137), date_label, font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
         else:
-            draw.text((362, 137), f"{lang.upper()} BRIEF", font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
+            draw.text((326, 137), f"{lang.upper()} BRIEF", font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
 
         # Story stepper dots on top right
         n_scenes = len(scenes)
-        if 2 <= n_scenes <= 6:
-            step_x = WIDTH - 72 - (n_scenes * 48)
+        if 2 <= n_scenes <= 10:
+            pill_d = 32 if n_scenes > 6 else 40
+            step_gap = 38 if n_scenes > 6 else 48
+            step_x = WIDTH - 72 - (n_scenes * step_gap)
             for s_i in range(n_scenes):
-                sx0 = step_x + s_i * 48
+                sx0 = step_x + s_i * step_gap
+                sy0 = 137 - pill_d // 2
                 is_cur = s_i == sa.index
                 fill_c = (*accent, 245) if is_cur else (255, 255, 255, 36)
                 txt_c = (12, 16, 28, 255) if is_cur else (210, 220, 240, 200)
-                draw.ellipse([sx0, 117, sx0 + 40, 157], fill=fill_c)
-                draw.text((sx0 + 20, 137), str(s_i + 1), font=fonts["small_bold"], fill=txt_c, anchor="mm")
+                draw.ellipse([sx0, sy0, sx0 + pill_d, sy0 + pill_d], fill=fill_c)
+                draw.text((sx0 + pill_d // 2, 137), str(s_i + 1), font=fonts["small_bold"], fill=txt_c, anchor="mm")
 
         # Main glass card (animated vertical slide)
         slide_y = int((1.0 - enter) * 44)
