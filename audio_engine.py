@@ -1,0 +1,265 @@
+"""Audio synthesis, word-timing extraction, and procedural SFX mixing."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import shutil
+import subprocess
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List
+
+import edge_tts
+import imageio_ffmpeg
+import numpy as np
+
+SAMPLE_RATE = 44100
+
+
+@dataclass
+class WordTiming:
+    text: str
+    start: float  # seconds relative to full video
+    end: float
+
+
+@dataclass
+class SceneAudio:
+    index: int
+    start: float
+    duration: float
+    words: List[WordTiming]
+
+
+async def _synthesize_scene(
+    text: str,
+    voice: str,
+    rate: str,
+    mp3_path: Path,
+) -> List[WordTiming]:
+    """Synthesize a single scene's narration to MP3 and capture word boundaries."""
+    communicate = edge_tts.Communicate(text, voice=voice, rate=rate, boundary="WordBoundary")
+    words: List[WordTiming] = []
+    with mp3_path.open("wb") as f:
+        async for chunk in communicate.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                f.write(chunk["data"])
+            elif ctype == "WordBoundary":
+                offset_s = chunk["offset"] / 10_000_000.0
+                dur_s = chunk["duration"] / 10_000_000.0
+                words.append(WordTiming(text=chunk["text"], start=offset_s, end=offset_s + max(dur_s, 0.08)))
+    return words
+
+
+def _mp3_to_pcm_mono(mp3_path: Path) -> np.ndarray:
+    """Decode an MP3 file to float32 mono PCM at SAMPLE_RATE using bundled FFmpeg."""
+    ffmpeg_exe = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-i",
+        str(mp3_path),
+        "-f",
+        "s16le",
+        "-acodec",
+        "pcm_s16le",
+        "-ac",
+        "1",
+        "-ar",
+        str(SAMPLE_RATE),
+        "pipe:1",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, check=True)
+    pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    return pcm
+
+
+def _make_whoosh(duration: float = 0.28) -> np.ndarray:
+    """Generate a subtle soft transition whoosh sound effect."""
+    n = int(SAMPLE_RATE * duration)
+    t = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    rng = np.random.default_rng(42)
+    noise = rng.normal(0.0, 1.0, n).astype(np.float32)
+    # Simple moving-average smoothing to shape filtered air whoosh
+    kernel = np.ones(24, dtype=np.float32) / 24.0
+    smooth = np.convolve(noise, kernel, mode="same")
+    env = np.sin(np.pi * t) ** 2
+    tone = np.sin(2.0 * np.pi * (220.0 + 380.0 * t) * (t * duration)) * 0.25
+    return (smooth * 0.45 + tone) * env * 0.22
+
+
+def _make_pop(duration: float = 0.09) -> np.ndarray:
+    """Generate a crisp subtle UI pop sound."""
+    n = int(SAMPLE_RATE * duration)
+    t = np.linspace(0.0, duration, n, dtype=np.float32)
+    freq = 680.0 * np.exp(-t * 18.0) + 180.0
+    phase = 2.0 * np.pi * np.cumsum(freq) / SAMPLE_RATE
+    env = np.exp(-t * 36.0)
+    return np.sin(phase) * env * 0.20
+
+
+def _make_boing(duration: float = 0.34) -> np.ndarray:
+    """Generate a playful cartoon boing sound effect for comedy beats."""
+    n = int(SAMPLE_RATE * duration)
+    t = np.linspace(0.0, duration, n, dtype=np.float32)
+    freq = 210.0 + 280.0 * (1.0 - np.exp(-t * 14.0)) + 45.0 * np.sin(2.0 * np.pi * 24.0 * t)
+    phase = 2.0 * np.pi * np.cumsum(freq) / SAMPLE_RATE
+    env = np.exp(-t * 6.5) * np.minimum(1.0, t / 0.015)
+    return np.sin(phase) * env * 0.22
+
+
+def _make_ding(duration: float = 0.42) -> np.ndarray:
+    """Generate a crisp game-show ding chime for interactive polls."""
+    n = int(SAMPLE_RATE * duration)
+    t = np.linspace(0.0, duration, n, dtype=np.float32)
+    tone = 0.65 * np.sin(2.0 * np.pi * 880.0 * t) + 0.35 * np.sin(2.0 * np.pi * 1318.5 * t)
+    env = np.exp(-t * 8.0) * np.minimum(1.0, t / 0.008)
+    return tone * env * 0.20
+
+
+def _make_ambient_bed(total_seconds: float) -> np.ndarray:
+    """Generate a very gentle, non-intrusive modern newsroom pulse bed."""
+    n = int(math.ceil(total_seconds * SAMPLE_RATE))
+    t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
+    # Warm low pad (A2 + E3 + B3) with gentle 120 BPM subtle pulse
+    pad = (
+        0.45 * np.sin(2.0 * np.pi * 110.0 * t)
+        + 0.30 * np.sin(2.0 * np.pi * 164.81 * t)
+        + 0.20 * np.sin(2.0 * np.pi * 246.94 * t)
+    )
+    pulse = 0.65 + 0.35 * np.sin(2.0 * np.pi * 2.0 * t)
+    # Fade in/out
+    fade_len = min(int(0.6 * SAMPLE_RATE), n // 4)
+    env = np.ones(n, dtype=np.float32)
+    if fade_len > 0:
+        env[:fade_len] = np.linspace(0.0, 1.0, fade_len)
+        env[-fade_len:] = np.linspace(1.0, 0.0, fade_len)
+    return (pad * pulse * env * 0.032).astype(np.float32)
+
+
+def _write_wav(wav_path: Path, samples: np.ndarray) -> None:
+    clipped = np.clip(samples, -0.98, 0.98)
+    int16 = (clipped * 32767.0).astype(np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(int16.tobytes())
+
+
+def _compute_frame_envelope(voice_only: np.ndarray, fps: int = 30) -> List[float]:
+    """Compute smoothed per-frame speech loudness [0.0..1.0] for lip-sync."""
+    samples_per_frame = max(1, SAMPLE_RATE // fps)
+    n_frames = int(math.ceil(len(voice_only) / samples_per_frame))
+    raw = []
+    for f in range(n_frames):
+        s0 = f * samples_per_frame
+        s1 = min(len(voice_only), s0 + samples_per_frame)
+        chunk = voice_only[s0:s1]
+        rms = float(np.sqrt(np.mean(chunk * chunk))) if len(chunk) else 0.0
+        raw.append(rms)
+    if not raw:
+        return []
+    # Normalize against 92nd percentile so loud spikes don't crush normal syllables
+    ref = float(np.percentile(raw, 92)) or 0.1
+    norm = [min(1.0, max(0.0, (v - 0.012) / max(0.04, ref))) for v in raw]
+    # Light 3-tap temporal smoothing for fluid mouth motion
+    smoothed: List[float] = []
+    for i in range(len(norm)):
+        prev_v = norm[i - 1] if i > 0 else norm[i]
+        next_v = norm[i + 1] if i + 1 < len(norm) else norm[i]
+        smoothed.append(0.25 * prev_v + 0.5 * norm[i] + 0.25 * next_v)
+    return smoothed
+
+
+def build_audio_track(
+    scenes: list[dict],
+    voice: str,
+    rate: str,
+    work_dir: Path,
+    fps: int = 30,
+) -> tuple[Path, float, List[SceneAudio], List[float]]:
+    """Synthesize all scenes, mix voiceover + SFX + ambient bed, and return timings."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    lead_in = 0.25
+    gap_between = 0.22
+    tail_out = 0.60
+
+    scene_pcms: List[np.ndarray] = []
+    scene_words_local: List[List[WordTiming]] = []
+
+    async def _run_all() -> None:
+        for i, sc in enumerate(scenes):
+            mp3_path = work_dir / f"scene_{i:02d}.mp3"
+            words = await _synthesize_scene(sc["narration"], voice, rate, mp3_path)
+            scene_words_local.append(words)
+
+    asyncio.run(_run_all())
+
+    for i in range(len(scenes)):
+        pcm = _mp3_to_pcm_mono(work_dir / f"scene_{i:02d}.mp3")
+        scene_pcms.append(pcm)
+
+    cursor = lead_in
+    scene_audios: List[SceneAudio] = []
+    total_voice_duration = lead_in
+    for i, pcm in enumerate(scene_pcms):
+        dur = len(pcm) / SAMPLE_RATE
+        slot_dur = dur + (gap_between if i < len(scene_pcms) - 1 else tail_out)
+        shifted_words = [
+            WordTiming(text=w.text, start=cursor + w.start, end=cursor + w.end)
+            for w in scene_words_local[i]
+        ]
+        scene_audios.append(
+            SceneAudio(index=i, start=cursor - (lead_in if i == 0 else gap_between * 0.5), duration=slot_dur + (lead_in if i == 0 else gap_between * 0.5), words=shifted_words)
+        )
+        cursor += dur + gap_between
+        total_voice_duration = cursor - gap_between + tail_out
+
+    # Ensure exact contiguous timeline covering [0, total_duration]
+    for i in range(len(scene_audios)):
+        if i == 0:
+            scene_audios[i].start = 0.0
+        else:
+            scene_audios[i].start = scene_audios[i - 1].start + scene_audios[i - 1].duration
+        if i == len(scene_audios) - 1:
+            scene_audios[i].duration = total_voice_duration - scene_audios[i].start
+
+    n_total = int(math.ceil(total_voice_duration * SAMPLE_RATE))
+    mix = _make_ambient_bed(total_voice_duration)[:n_total]
+    voice_only = np.zeros(n_total, dtype=np.float32)
+
+    sfx_bank = {
+        "whoosh": _make_whoosh(),
+        "pop": _make_pop(),
+        "boing": _make_boing(),
+        "ding": _make_ding(),
+    }
+
+    voice_cursor = int(lead_in * SAMPLE_RATE)
+    for i, pcm in enumerate(scene_pcms):
+        end_idx = min(voice_cursor + len(pcm), n_total)
+        mix[voice_cursor:end_idx] += pcm[: end_idx - voice_cursor]
+        voice_only[voice_cursor:end_idx] += pcm[: end_idx - voice_cursor]
+
+        # Mix subtle SFX at scene boundary
+        sfx_name = scenes[i].get("sfx", "whoosh" if i > 0 else "pop")
+        sfx = sfx_bank.get(sfx_name, sfx_bank["whoosh"])
+        sfx_start = int(scene_audios[i].start * SAMPLE_RATE)
+        sfx_end = min(sfx_start + len(sfx), n_total)
+        mix[sfx_start:sfx_end] += sfx[: sfx_end - sfx_start]
+
+        voice_cursor += len(pcm) + int(gap_between * SAMPLE_RATE)
+
+    # Normalize gently if needed
+    peak = float(np.max(np.abs(mix))) if len(mix) else 1.0
+    if peak > 0.92:
+        mix = mix * (0.92 / peak)
+
+    wav_path = work_dir / "mixed_audio.wav"
+    _write_wav(wav_path, mix)
+    voice_env = _compute_frame_envelope(voice_only, fps=fps)
+    return wav_path, total_voice_duration, scene_audios, voice_env

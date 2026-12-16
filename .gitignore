@@ -1,0 +1,18 @@
+# Secrets & local credentials (NEVER commit)
+.env
+client_secrets.json
+token.json
+
+# Python environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Generated media, temp audio & runtime logs/history
+output/
+data/
+*.mp4
+*.mp3
+*.wav
+*.png

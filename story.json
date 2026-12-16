@@ -1,0 +1,107 @@
+{
+  "title": "Funny Interactive: Microsoft Cloud Nap & IndiGo Flights",
+  "date_label": "DEC 15, 2026 • COMEDY NEWS",
+  "handle": "@dailyindiabrief",
+  "presenter": "fox",
+  "desk_label": "COMEDY DESK",
+  "voice": "en-IN-PrabhatNeural",
+  "rate": "+12%",
+  "verification": {
+    "verified": true,
+    "verified_at": "2026-12-15T19:28:00+05:30",
+    "notes": "Cross-checked flight counts, passenger impact, and Microsoft Azure root cause across official and national news sources.",
+    "sources": [
+      {
+        "name": "Ministry of Civil Aviation (PIB)",
+        "url": "https://pib.gov.in",
+        "checked": true
+      },
+      {
+        "name": "The Indian Express",
+        "url": "https://indianexpress.com",
+        "checked": true
+      },
+      {
+        "name": "The News Minute",
+        "url": "https://thenewsminute.com",
+        "checked": true
+      }
+    ],
+    "fact_checks": [
+      {
+        "claim": "287 IndiGo flights cancelled on Dec 14 and ~51,264 passengers affected",
+        "confirmed_by": "Ministry of Civil Aviation (PIB) & The Indian Express"
+      },
+      {
+        "claim": "Global Microsoft Azure storage & configuration disruption; no evidence of cyberattack",
+        "confirmed_by": "The News Minute & The Indian Express"
+      }
+    ]
+  },
+  "caption": "51,000 Indians missed their flights—and for once, airport traffic wasn't the villain! 😭✈️\n\nMicrosoft's cloud took a nap, 287 IndiGo flights got cancelled, and now it's YOUR turn to vote:\n\nA) Trust the cloud again\nB) Carry samosas + book a train backup\nC) Check Microsoft status before packing\n\nDrop A, B, or C in the comments! 👇\n\n#IndiaNews #FunnyNews #IndiGo #MicrosoftOutage #DesiHumor #ReelsIndia #InteractiveReel",
+  "scenes": [
+    {
+      "tag": "WAIT WHAT?!",
+      "headline": "51,000 FLYERS.\nZERO TRAFFIC BLAME.",
+      "subtext": "For once, the highway wasn't the villain.",
+      "narration": "51,000 Indians got stranded at airports, and for once, you can't even blame city traffic!",
+      "visual": "alert_plane",
+      "mood": "shock",
+      "sfx": "boing",
+      "accent": "#FF453A"
+    },
+    {
+      "tag": "CLOUD NAP MODE",
+      "headline": "AZURE WENT\n\"TRY AGAIN LATER\"",
+      "subtext": "Check-in screens froze right before rush hour.",
+      "narration": "Microsoft's cloud took a surprise nap, and airport check-in screens just stared back saying, server busy!",
+      "visual": "meme_pop",
+      "pop_lines": [
+        "CLOUD STATUS: TAKING A NAP",
+        "BOARDING PASS: 404 ERROR",
+        "LINE #47 CARDIO: UNLOCKED"
+      ],
+      "mood": "smirk",
+      "sfx": "pop",
+      "accent": "#FF9F0A"
+    },
+    {
+      "tag": "OOF SIZE: LARGE",
+      "headline": "FLIGHTS\nCANCELLED",
+      "subtext": "Neck pillows packed. Samosas eaten at the gate.",
+      "narration": "287 IndiGo flights got cancelled, while passengers stood in line with neck pillows and sad airport samosas.",
+      "visual": "counter",
+      "stat_target": 287,
+      "stat_suffix": "",
+      "stat_label": "PLANES ON PAUSE",
+      "mood": "shock",
+      "sfx": "boing",
+      "accent": "#FF453A"
+    },
+    {
+      "tag": "THE EXCUSE",
+      "headline": "\"NOT A HACKER.\nJUST 1 BUG!\"",
+      "subtext": "Bro, one typo grounded 287 planes?!",
+      "narration": "Microsoft said, relax, no hackers—just one config bug. Bro, one tiny bug grounded 287 planes!",
+      "visual": "cloud_error",
+      "mood": "laugh",
+      "sfx": "whoosh",
+      "accent": "#00D4FF"
+    },
+    {
+      "tag": "YOUR VOTE!",
+      "headline": "NEXT TRIP\nSURVIVAL PLAN?",
+      "subtext": "Comment A, B, or C right now!",
+      "narration": "Quick poll before your next trip! Comment A, trust the cloud, B, pack samosas and a train ticket, or C, check Wi-Fi first!",
+      "visual": "interactive_poll",
+      "poll_options": [
+        { "key": "A", "label": "Trust the Cloud Again", "pct": 11 },
+        { "key": "B", "label": "Samosas + Train Backup", "pct": 66 },
+        { "key": "C", "label": "Check Wi-Fi Before Packing", "pct": 23 }
+      ],
+      "mood": "question",
+      "sfx": "ding",
+      "accent": "#BF5AF2"
+    }
+  ]
+}
