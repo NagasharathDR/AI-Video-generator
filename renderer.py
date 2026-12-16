@@ -528,6 +528,7 @@ def render_video(
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     ass_filter = f"ass={ass_rel.as_posix()}"
 
+    tmp_mp4 = out_mp4.with_name(f"{out_mp4.stem}.tmp{out_mp4.suffix}")
     cmd = [
         ffmpeg_exe,
         "-y",
@@ -549,6 +550,10 @@ def render_video(
         ass_filter,
         "-c:v",
         "libx264",
+        "-profile:v",
+        "main",
+        "-level",
+        "4.0",
         "-preset",
         "medium",
         "-crf",
@@ -557,12 +562,14 @@ def render_video(
         "yuv420p",
         "-c:a",
         "aac",
+        "-ac",
+        "2",
         "-b:a",
         "192k",
         "-movflags",
         "+faststart",
         "-shortest",
-        str(out_mp4),
+        str(tmp_mp4),
     ]
 
     ffmpeg_log = out_mp4.parent / "_work" / "ffmpeg.log"
@@ -787,5 +794,8 @@ def render_video(
     ret = proc.wait()
     log_fh.close()
     if ret != 0:
+        if tmp_mp4.exists():
+            tmp_mp4.unlink(missing_ok=True)
         err_tail = ffmpeg_log.read_text(encoding="utf-8", errors="ignore")[-1200:]
         raise RuntimeError(f"FFmpeg exited with code {ret}: {err_tail}")
+    tmp_mp4.replace(out_mp4)
