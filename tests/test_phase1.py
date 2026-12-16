@@ -23,6 +23,7 @@ import llm_brain  # noqa: E402
 from ass_captions import build_ass_file  # noqa: E402
 from audio_engine import SAMPLE_RATE, SceneAudio, WordTiming, resolve_scene_voice  # noqa: E402
 from history_store import HistoryStore  # noqa: E402
+from media_fetcher import resolve_scene_image  # noqa: E402
 from renderer import render_video  # noqa: E402
 from telegram_bot import BotController  # noqa: E402
 from verify_story import VerificationError, verify_story  # noqa: E402
@@ -183,6 +184,11 @@ class V2PipelineTests(unittest.TestCase):
                 preview_dir=tmp_path / "out",
             )
             self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 10_000)
+
+            prop_path, credit = resolve_scene_image({"visual": "cricket_ipl"}, tmp_path)
+            self.assertIsNotNone(prop_path)
+            self.assertTrue(prop_path.exists())
+            self.assertEqual(credit, "")
 
     def test_free_llm_fallback_and_language_switch(self) -> None:
         def fail_one(_prompt: str) -> str:

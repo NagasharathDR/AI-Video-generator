@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 from ass_captions import build_ass_file
 from audio_engine import SceneAudio, WordTiming, normalize_language
 from character import render_fox_anchor
+from media_fetcher import resolve_scene_image
 
 WIDTH = 1080
 HEIGHT = 1920
@@ -358,6 +359,64 @@ def _draw_visual(
         draw.text((cx, cy - 4), "?", font=fonts["stat"], fill=(255, 255, 255, 255), anchor="mm")
 
 
+def _prepare_ken_burns_source(img_path: Path, box_w: int = 800, box_h: int = 380) -> Image.Image:
+    """Center-crop and resize a scene image with 10% margin for smooth Ken Burns zoom."""
+    with Image.open(img_path) as im:
+        src = im.convert("RGBA")
+    sw, sh = src.size
+    target_ratio = box_w / float(box_h)
+    src_ratio = sw / float(sh)
+    if src_ratio > target_ratio:
+        new_w = int(sh * target_ratio)
+        left = (sw - new_w) // 2
+        src = src.crop((left, 0, left + new_w, sh))
+    else:
+        new_h = int(sw / target_ratio)
+        top = (sh - new_h) // 2
+        src = src.crop((0, top, sw, top + new_h))
+    return src.resize((box_w, box_h), Image.Resampling.LANCZOS)
+
+
+def _make_rounded_mask(w: int, h: int, radius: int = 28) -> Image.Image:
+    mask = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle([0, 0, w, h], radius=radius, fill=255)
+    return mask
+
+
+def _draw_ken_burns_photo(
+    overlay: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    src_img: Image.Image,
+    mask: Image.Image,
+    cx: int,
+    top_y: int,
+    t_scene: float,
+    scene_dur: float,
+    accent: Tuple[int, int, int],
+    credit: str = "",
+    font_small: ImageFont.FreeTypeFont | None = None,
+) -> None:
+    """Render an animated Ken Burns zoom/pan rounded photo frame inside the scene card."""
+    card_w, card_h = mask.size
+    sw, sh = src_img.size
+    prog = min(1.0, max(0.0, t_scene / max(1.0, scene_dur)))
+    zoom = 1.0 + 0.11 * prog
+    cw = int(sw / zoom)
+    ch = int(sh / zoom)
+    pan_x = int((sw - cw) * (0.42 + 0.16 * prog))
+    pan_y = int((sh - ch) * (0.52 - 0.08 * prog))
+    cropped = src_img.crop((pan_x, pan_y, pan_x + cw, pan_y + ch)).resize((card_w, card_h), Image.Resampling.BILINEAR)
+
+    x0 = cx - card_w // 2
+    cropped.putalpha(mask)
+    overlay.alpha_composite(cropped, dest=(x0, top_y))
+    draw.rounded_rectangle([x0, top_y, x0 + card_w, top_y + card_h], radius=28, outline=(*accent, 210), width=4)
+    if credit and font_small is not None:
+        draw.rounded_rectangle([x0 + card_w - 176, top_y + card_h - 38, x0 + card_w - 12, top_y + card_h - 10], radius=10, fill=(10, 14, 26, 200))
+        draw.text((x0 + card_w - 94, top_y + card_h - 24), credit, font=font_small, fill=(215, 225, 240, 225), anchor="mm")
+
+
 def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int) -> List[str]:
     lines: List[str] = []
     for raw_line in text.split("\n"):
@@ -532,6 +591,18 @@ def render_video(
         for _ in range(16)
     ]
 
+    # Preload real Pexels photos or bundled realistic studio props per scene
+    scene_media: Dict[int, Tuple[Image.Image, str]] = {}
+    photo_mask = _make_rounded_mask(720, 336, radius=28)
+    work_dir = out_mp4.parent / "_work"
+    for s_idx, sc in enumerate(scenes):
+        img_path, credit = resolve_scene_image(sc, work_dir)
+        if img_path is not None:
+            try:
+                scene_media[s_idx] = (_prepare_ken_burns_source(img_path, 800, 380), credit)
+            except Exception:
+                pass
+
     for frame_idx in range(total_frames):
         t = frame_idx / FPS
 
@@ -610,18 +681,34 @@ def render_video(
         if not use_ass_headlines:
             draw.text((WIDTH // 2, ty0 + 27), tag_text, font=fonts["tag"], fill=(12, 16, 28, 255), anchor="mm")
 
-        # Center animated graphic
-        _draw_visual(
-            draw=draw,
-            visual=sc.get("visual", "question_cta"),
-            cx=WIDTH // 2,
-            cy=card_top + (250 if has_presenter else 285),
-            t_scene=t_scene,
-            scene_dur=sa.duration,
-            accent=accent,
-            scene=sc,
-            fonts=fonts,
-        )
+        # Center visual: Ken Burns real photo / studio prop when available, else vector graphic
+        if sa.index in scene_media:
+            src_img, credit = scene_media[sa.index]
+            _draw_ken_burns_photo(
+                overlay=overlay,
+                draw=draw,
+                src_img=src_img,
+                mask=photo_mask,
+                cx=WIDTH // 2,
+                top_y=card_top + (108 if has_presenter else 128),
+                t_scene=t_scene,
+                scene_dur=sa.duration,
+                accent=accent,
+                credit=credit,
+                font_small=fonts["small_bold"],
+            )
+        else:
+            _draw_visual(
+                draw=draw,
+                visual=sc.get("visual", "question_cta"),
+                cx=WIDTH // 2,
+                cy=card_top + (250 if has_presenter else 285),
+                t_scene=t_scene,
+                scene_dur=sa.duration,
+                accent=accent,
+                scene=sc,
+                fonts=fonts,
+            )
 
         # Headline & Subtext (rendered in Pillow for English; rendered via libass for Indic shaping)
         if not use_ass_headlines:

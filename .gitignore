@@ -15,4 +15,5 @@ data/
 *.mp4
 *.mp3
 *.wav
-*.png
+preview_*.png
+!assets/props/*.png

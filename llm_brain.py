@@ -72,6 +72,7 @@ Return ONLY valid JSON matching this exact schema:
       "narration": "Natural conversational spoken sentence (14-20 words, sounds like a real human host).",
       "host": 0,
       "visual": "cricket_ipl | geo_globe | economy_chart | alert_plane | cloud_error | counter | india_hubs | check_takeoff | meme_pop | interactive_poll | question_cta",
+      "image_query": "2-3 word generic stock photo query (e.g. cricket stadium, earth space, stock market)",
       "mood": "shock | smirk | laugh | alert | question | neutral",
       "sfx": "boing | pop | whoosh | ding",
       "accent": "#FF453A",
