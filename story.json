@@ -1,228 +1,247 @@
 {
-  "title": "IPL Auction Record & Schedule Highlights",
+  "title": "Top 5 News Digest: IPL 2027 Auction, Crude Oil & Vijay SUVs",
   "story_titles": [
-    "MI make Pathirana most expensive IPL buy at INR 28 Crore",
-    "IPL 2027 to be played from March 27 to May 30",
-    "Rana, Taskin, Hridoy, Mahmud make late entries into IPL auction shortlist"
+    "Punjab Kings squad, IPL auction 2027: Full list of players bought, retained and more",
+    "Mumbai Indians squad, IPL auction 2027: Full list of players bought, retained and more",
+    "IPL 2027 mini-auction: Ben Stokes goes to KKR, Shai Hope to SRH; Nathan Smith to CSK",
+    "Crude oil hits 4-month low despite West Asia tensions: What falling prices mean for India’s economy, inflation and rupee",
+    "Vijay to distribute SUVs to 123 Tamil Nadu MLAs, DMK and Left parties opt out"
   ],
-  "category": "Cricket/IPL",
+  "category": "Digest",
   "language": "en",
   "voice_mode": "dual_host",
-  "date_label": "DEC 16, 2026 • TOP 3 NEWS",
+  "date_label": "DEC 17, 2026 • TOP 5 NEWS",
   "handle": "@kanagDailydose",
   "presenter": "fox",
-  "desk_label": "CRICKET DESK",
+  "desk_label": "INDIA DESK",
   "rate": "+5%",
-  "caption": "Three massive IPL updates breaking right now! From Matheesha Pathirana's record-shattering 28 crore bid by Mumbai Indians to the complete 2027 schedule and late entries from Bangladesh stars—cricket fans are in for a wild ride. Which update shocked you the most? Drop your vote below! 👇🏏 #IPL2027 #IPLAuction #MumbaiIndians #CricketNews",
+  "caption": "Catch up on today's top stories: IPL 2027 squad surprises, crude oil slumps, and actor Vijay's major vehicle distribution move! Which story caught your eye? Vote in our poll below! #IPL2027 #CrudeOil #Vijay #NewsUpdate",
   "verification": {
     "verified": true,
-    "verified_at": "2026-12-16T09:15:05.079005+00:00",
-    "notes": "Cross-checked across ESPNcricinfo, The Hindu, and Cricbuzz reports.",
+    "verified_at": "2026-12-17T06:37:04.843369+00:00",
+    "notes": "Cross-checked across provided corroborated outlets.",
     "sources": [
       {
-        "name": "ESPNcricinfo",
-        "url": "https://www.cricinfo.com/ci/content/story/1567177.html?ex_cid=OTC-RSS",
+        "name": "The Hindu",
+        "url": "https://www.thehindu.com/sport/cricket/punjab-kings-squad-ipl-auction-2027-full-list-of-players-bought-retained-and-more/article71822721.ece",
         "checked": true
       },
       {
-        "name": "The Hindu - Cricket",
-        "url": "https://www.thehindu.com/sport/cricket/indian-premier-league-2027-mini-auction-live-updates-december-16-2026/article71820743.ece",
+        "name": "LiveMint",
+        "url": "https://www.livemint.com/news/world/crude-oil-hits-4-month-low-despite-west-asia-tensions-what-falling-prices-mean-for-india-s-economy-inflation-and-rupee-11797445072890.html",
+        "checked": true
+      },
+      {
+        "name": "NDTV",
+        "url": "https://www.ndtv.com/india-news/vijay-to-give-123-mahindra-scorpios-to-mlas-dmk-calls-it-needless-financial-burden-12476297#publisher=newsstand",
         "checked": true
       }
     ],
     "fact_checks": [
       {
-        "claim": "Matheesha Pathirana went to Mumbai Indians for Rs 28 crore making him the most expensive buy in IPL history",
-        "confirmed_by": "ESPNcricinfo & The Hindu"
+        "claim": "Punjab Kings signed Trent Boult for 5.20 crore and Akash Deep for 3.20 crore at the IPL 2027 auction.",
+        "confirmed_by": "The Hindu - Cricket"
       },
       {
-        "claim": "IPL 2027 scheduled to be played from March 27 to May 30",
-        "confirmed_by": "ESPNcricinfo & The Hindu"
+        "claim": "Mumbai Indians finalized their squad during the IPL 2027 mini-auction held in Goa.",
+        "confirmed_by": "The Hindu - Cricket"
       },
       {
-        "claim": "Rana, Taskin, Hridoy, and Mahmud made late entries into the IPL auction shortlist",
-        "confirmed_by": "ESPNcricinfo & The Hindu"
+        "claim": "Ben Stokes was signed by Kolkata Knight Riders at the IPL 2027 mini-auction.",
+        "confirmed_by": "BBC Sport & The Hindu"
+      },
+      {
+        "claim": "Crude oil slid to a four-month low despite lingering West Asia tensions.",
+        "confirmed_by": "LiveMint - Business & Markets"
+      },
+      {
+        "claim": "Actor-politician Vijay announced plans to distribute SUVs to 123 Tamil Nadu MLAs.",
+        "confirmed_by": "NDTV - India & Indian Express"
       }
     ]
   },
   "scenes": [
     {
-      "tag": "QUICK HOOK",
-      "headline": "THREE MASSIVE\nIPL UPDATES",
-      "subtext": "Records shattered and dates locked!",
-      "narration": "Three huge cricket stories are breaking right now, changing the entire landscape of the IPL!",
+      "tag": "SHORT PILL",
+      "headline": "FIVE BIG STORIES\nBREAKING RIGHT NOW",
+      "subtext": "From IPL auctions to major economic shifts",
+      "narration": "Five massive stories are breaking right now across cricket, markets, and politics!",
       "host": 0,
-      "visual": "cricket_ipl",
+      "visual": "alert_plane",
+      "media_mode": "studio_prop",
+      "prop": "breaking_alert.png",
+      "ai_image_prompt": "",
+      "image_query": "",
       "mood": "alert",
       "sfx": "whoosh",
       "accent": "#FF453A",
-      "stat_target": 3,
+      "stat_target": 5,
       "stat_suffix": "",
       "stat_label": "TOP STORIES",
       "pop_lines": [
-        "RECORD BREAKING",
-        "SCHEDULE OUT",
-        "LATE ENTRIES"
+        "IPL AUCTIONS",
+        "CRUDE SLUMP",
+        "VIJAY SUVs"
       ],
-      "poll_options": [
-        {
-          "key": "1",
-          "label": "Pathirana's 28 Cr",
-          "pct": 42
-        },
-        {
-          "key": "2",
-          "label": "2027 Dates",
-          "pct": 35
-        },
-        {
-          "key": "3",
-          "label": "Late Entries",
-          "pct": 23
-        }
-      ]
+      "poll_options": []
     },
     {
-      "tag": "RECORD BUY",
-      "headline": "PATHIRANA TO MI\nFOR ₹28 CRORE",
-      "subtext": "Most expensive player in IPL history!",
-      "narration": "Absolute madness at the auction! Mumbai Indians shelled out a whopping twenty-eight crore rupees for Matheesha Pathirana.",
+      "tag": "CRICKET UPDATE",
+      "headline": "PUNJAB KINGS RECRUITS\nBOULT & AKASH DEEP",
+      "subtext": "Strong 25-player squad unveiled for IPL 2027",
+      "narration": "Punjab Kings secured pace ace Trent Boult for five point two crores for the upcoming season.",
       "host": 1,
-      "visual": "counter",
-      "mood": "shock",
+      "visual": "cricket_ipl",
+      "media_mode": "studio_prop",
+      "prop": "cricket_ipl.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
       "sfx": "ding",
-      "accent": "#FF3B30",
-      "stat_target": 28,
-      "stat_suffix": " Cr",
-      "stat_label": "RECORD BID",
+      "accent": "#FF453A",
+      "stat_target": 25,
+      "stat_suffix": "",
+      "stat_label": "SQUAD SIZE",
       "pop_lines": [
-        "HISTORIC BID",
-        "MUMBAI INDIANS",
-        "UNBELIEVABLE"
+        "BOULT",
+        "AKASH DEEP",
+        "PBKS"
       ],
-      "poll_options": [
-        {
-          "key": "1",
-          "label": "Pathirana's 28 Cr",
-          "pct": 42
-        },
-        {
-          "key": "2",
-          "label": "2027 Dates",
-          "pct": 35
-        },
-        {
-          "key": "3",
-          "label": "Late Entries",
-          "pct": 23
-        }
-      ]
+      "poll_options": []
     },
     {
-      "tag": "SCHEDULE",
-      "headline": "IPL 2027 DATES\nMARCH 27 - MAY 30",
-      "subtext": "Mark your calendars!",
-      "narration": "And the calendar is officially locked! The 2027 season runs from March 27 all the way to May 30.",
+      "tag": "IPL AUCTION",
+      "headline": "MUMBAI INDIANS LOCK\nIN GOA AUCTION BUYS",
+      "subtext": "Full squad list updated following mini-auction",
+      "narration": "Mumbai Indians finalized their complete squad list during the intense mini-auction held in Goa.",
       "host": 0,
       "visual": "economy_chart",
-      "mood": "neutral",
-      "sfx": "pop",
-      "accent": "#34C759",
-      "stat_target": 2027,
-      "stat_suffix": "",
-      "stat_label": "SEASON",
-      "pop_lines": [
-        "MARCH 27 START",
-        "MAY 30 FINALE",
-        "GET READY"
-      ],
-      "poll_options": [
-        {
-          "key": "1",
-          "label": "Pathirana's 28 Cr",
-          "pct": 42
-        },
-        {
-          "key": "2",
-          "label": "2027 Dates",
-          "pct": 35
-        },
-        {
-          "key": "3",
-          "label": "Late Entries",
-          "pct": 23
-        }
-      ]
-    },
-    {
-      "tag": "LATE ENTRIES",
-      "headline": "BANGLADESH STARS\nMAKE SHORTLIST",
-      "subtext": "Rana, Taskin, Hridoy & Mahmud join!",
-      "narration": "Plus, there were late drama entries with Rana, Taskin, Hridoy, and Mahmud squeezing into the auction shortlist!",
-      "host": 1,
-      "visual": "check_takeoff",
+      "media_mode": "studio_prop",
+      "prop": "sports_trophy.png",
+      "ai_image_prompt": "",
+      "image_query": "",
       "mood": "smirk",
       "sfx": "pop",
-      "accent": "#007AFF",
-      "stat_target": 4,
+      "accent": "#FF453A",
+      "stat_target": 2027,
       "stat_suffix": "",
-      "stat_label": "PLAYERS",
+      "stat_label": "IPL SEASON",
       "pop_lines": [
-        "TASKIN AHMED",
-        "LATE ENTRY",
-        "AUCTION DRAMA"
+        "MI SQUAD",
+        "GOA AUCTION",
+        "RETAINED"
       ],
-      "poll_options": [
-        {
-          "key": "1",
-          "label": "Pathirana's 28 Cr",
-          "pct": 42
-        },
-        {
-          "key": "2",
-          "label": "2027 Dates",
-          "pct": 35
-        },
-        {
-          "key": "3",
-          "label": "Late Entries",
-          "pct": 23
-        }
-      ]
+      "poll_options": []
+    },
+    {
+      "tag": "BIG SIGNING",
+      "headline": "BEN STOKES TO KKR\nAND SHAI HOPE TO SRH",
+      "subtext": "Major overseas stars find new franchises",
+      "narration": "Ben Stokes has officially moved to Kolkata Knight Riders while Shai Hope joins Sunrisers Hyderabad.",
+      "host": 1,
+      "visual": "cricket_ipl",
+      "media_mode": "studio_prop",
+      "prop": "calendar_schedule.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 2027,
+      "stat_suffix": "",
+      "stat_label": "AUCTION",
+      "pop_lines": [
+        "STOKES TO KKR",
+        "HOPE TO SRH",
+        "SLOTS FILLED"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "MARKET SHIFT",
+      "headline": "CRUDE OIL SLUMPS TO\nA FOUR-MONTH LOW",
+      "subtext": "Falling prices ease pressure on India's inflation",
+      "narration": "Crude oil hit a four-month low, offering a much-needed breather for India's import bills and inflation.",
+      "host": 0,
+      "visual": "economy_chart",
+      "media_mode": "studio_prop",
+      "prop": "economy_chart.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
+      "sfx": "whoosh",
+      "accent": "#FF453A",
+      "stat_target": 4,
+      "stat_suffix": "M",
+      "stat_label": "LOW",
+      "pop_lines": [
+        "OIL DOWN",
+        "INFLATION",
+        "RUPEE"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "POLITICS",
+      "headline": "VIJAY TO GIVE SUVS\nTO 123 TAMIL NADU MLAS",
+      "subtext": "DMK and Left parties opt out of vehicle offer",
+      "narration": "Actor Vijay announced plans to provide Mahindra Scorpios to MLAs, while DMK and Left parties opted out.",
+      "host": 1,
+      "visual": "economy_chart",
+      "media_mode": "studio_prop",
+      "prop": "parliament_govt.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 123,
+      "stat_suffix": "",
+      "stat_label": "SUVS",
+      "pop_lines": [
+        "MAHINDRA SCORPIO",
+        "DMK OPTS OUT",
+        "TN POLITICS"
+      ],
+      "poll_options": []
     },
     {
       "tag": "POLL CTA",
-      "headline": "WHAT SURPRISED\nYOU THE MOST?",
-      "subtext": "Cast your vote below!",
-      "narration": "Which of these updates caught you completely off guard? Let us know by voting in our poll right now!",
+      "headline": "WHICH STORY SURPRISED\nYOU THE MOST?",
+      "subtext": "Vote now in our quick channel poll",
+      "narration": "Which of these major updates surprised you the most? Vote in our poll below!",
       "host": 0,
       "visual": "interactive_poll",
+      "media_mode": "interactive",
+      "prop": "tech_cloud.png",
+      "ai_image_prompt": "",
+      "image_query": "",
       "mood": "question",
-      "sfx": "ding",
-      "accent": "#AF52DE",
+      "sfx": "boing",
+      "accent": "#FF453A",
       "stat_target": 100,
       "stat_suffix": "%",
-      "stat_label": "TOTAL VOTES",
+      "stat_label": "ENGAGE",
       "pop_lines": [
         "VOTE NOW",
-        "TELL US",
-        "GET INVOLVED"
+        "YOUR VOICE",
+        "COMMENT"
       ],
       "poll_options": [
         {
           "key": "1",
-          "label": "Pathirana's 28 Cr",
-          "pct": 42
+          "label": "IPL Auction & Stokes",
+          "pct": 45
         },
         {
           "key": "2",
-          "label": "2027 Dates",
-          "pct": 35
+          "label": "Crude Oil Slump",
+          "pct": 30
         },
         {
           "key": "3",
-          "label": "Late Entries",
-          "pct": 23
+          "label": "Vijay SUV Gift",
+          "pct": 25
         }
       ]
     }

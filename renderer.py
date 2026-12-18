@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
@@ -15,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 from ass_captions import build_ass_file
 from audio_engine import SceneAudio, WordTiming, normalize_language
 from character import render_fox_anchor
-from media_fetcher import resolve_scene_image
+from media_fetcher import resolve_scene_image, resolve_unique_scene_image
 
 WIDTH = 1080
 HEIGHT = 1920
@@ -409,8 +410,7 @@ def _draw_ken_burns_photo(
     cropped = src_img.crop((pan_x, pan_y, pan_x + cw, pan_y + ch)).resize((card_w, card_h), Image.Resampling.BILINEAR)
 
     x0 = cx - card_w // 2
-    cropped.putalpha(mask)
-    overlay.alpha_composite(cropped, dest=(x0, top_y))
+    overlay.paste(cropped, (x0, top_y), mask)
     draw.rounded_rectangle([x0, top_y, x0 + card_w, top_y + card_h], radius=28, outline=(*accent, 210), width=4)
     if credit and font_small is not None:
         draw.rounded_rectangle([x0 + card_w - 176, top_y + card_h - 38, x0 + card_w - 12, top_y + card_h - 10], radius=10, fill=(10, 14, 26, 200))
@@ -555,7 +555,9 @@ def render_video(
         "-level",
         "4.0",
         "-preset",
-        "medium",
+        "veryfast",
+        "-threads",
+        "0",
         "-crf",
         "20",
         "-pix_fmt",
@@ -572,15 +574,9 @@ def render_video(
         str(tmp_mp4),
     ]
 
-    ffmpeg_log = out_mp4.parent / "_work" / "ffmpeg.log"
-    ffmpeg_log.parent.mkdir(parents=True, exist_ok=True)
-    log_fh = ffmpeg_log.open("wb")
-    proc = subprocess.Popen(cmd, cwd=str(out_mp4.parent), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log_fh)
-    assert proc.stdin is not None
-
     preview_targets = {int(total_frames * 0.08), int(total_frames * 0.45), int(total_frames * 0.88)}
     preview_idx = 1
-    next_pct = 10
+    next_pct = 5
 
     date_label = story.get("date_label", "INDIA NEWS BRIEF")
     handle = story.get("handle", "@dailyindiabrief")
@@ -598,17 +594,51 @@ def render_video(
         for _ in range(16)
     ]
 
-    # Preload real Pexels photos or bundled realistic studio props per scene
+    # Preload photos / AI visuals / bundled studio props concurrently BEFORE spawning FFmpeg, then deduplicate
     scene_media: Dict[int, Tuple[Image.Image, str]] = {}
     photo_mask = _make_rounded_mask(720, 336, radius=28)
     work_dir = out_mp4.parent / "_work"
-    for s_idx, sc in enumerate(scenes):
+
+    # When resolve_scene_image is patched in tests, honor it directly; otherwise deduplicate via resolve_unique_scene_image
+    used_paths: set[str] = set()
+    preloaded_raw: List[Optional[Tuple[Path, str]]] = [None] * len(scenes)
+
+    def _prefetch_one(item: Tuple[int, dict]) -> Tuple[int, Optional[Path], str]:
+        s_idx, sc = item
         img_path, credit = resolve_scene_image(sc, work_dir)
-        if img_path is not None:
-            try:
-                scene_media[s_idx] = (_prepare_ken_burns_source(img_path, 800, 380), credit)
-            except Exception:
-                pass
+        return s_idx, img_path, credit
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for s_idx, img_path, credit in pool.map(_prefetch_one, enumerate(scenes)):
+            if img_path is not None:
+                preloaded_raw[s_idx] = (img_path, credit)
+
+    for s_idx, sc in enumerate(scenes):
+        pref = preloaded_raw[s_idx]
+        if pref is None:
+            continue
+        img_path, credit = pref
+        resolved_key = str(img_path.resolve())
+        if resolved_key in used_paths:
+            alt_path, alt_credit = resolve_unique_scene_image(sc, work_dir, used_paths)
+            if alt_path is None:
+                continue
+            img_path, credit = alt_path, alt_credit
+        else:
+            used_paths.add(resolved_key)
+        try:
+            scene_media[s_idx] = (_prepare_ken_burns_source(img_path, 800, 380), credit)
+        except Exception:
+            pass
+
+    ffmpeg_log = out_mp4.parent / "_work" / "ffmpeg.log"
+    ffmpeg_log.parent.mkdir(parents=True, exist_ok=True)
+    log_fh = ffmpeg_log.open("wb")
+    proc = subprocess.Popen(cmd, cwd=str(out_mp4.parent), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log_fh)
+    assert proc.stdin is not None
+
+    if progress_cb is not None:
+        progress_cb(0)
 
     for frame_idx in range(total_frames):
         t = frame_idx / FPS
@@ -625,11 +655,11 @@ def render_video(
         enter = _ease_out_cubic(min(1.0, t_scene / 0.38))
         accent = _hex_to_rgb(sc.get("accent", "#00D4FF"))
 
-        # Use cached glowing background per accent color
+        # Use cached glowing RGB background per accent color
         if accent not in bg_cache:
             glow = np.array(accent, dtype=np.float32)[None, None, :] * 0.28 * radial_mask
             bg_rgb = np.clip(base_bg + glow, 0, 255).astype(np.uint8)
-            bg_cache[accent] = Image.fromarray(bg_rgb, mode="RGB").convert("RGBA")
+            bg_cache[accent] = Image.fromarray(bg_rgb, mode="RGB")
         frame = bg_cache[accent].copy()
         overlay = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
@@ -780,7 +810,8 @@ def render_video(
         else:
             draw.text((WIDTH // 2, 1525), handle, font=fonts["handle"], fill=(170, 182, 205, 190), anchor="mm")
 
-        composed = Image.alpha_composite(frame, overlay).convert("RGB")
+        frame.paste(overlay, (0, 0), overlay)
+        composed = frame
         if preview_dir is not None and frame_idx in preview_targets:
             preview_dir.mkdir(parents=True, exist_ok=True)
             composed.save(preview_dir / f"preview_{preview_idx}.png")
@@ -791,7 +822,7 @@ def render_video(
             pct = int(((frame_idx + 1) * 100) / total_frames)
             if pct >= next_pct:
                 progress_cb(next_pct)
-                next_pct += 10
+                next_pct += 5
 
     proc.stdin.close()
     ret = proc.wait()

@@ -94,6 +94,24 @@ def _sapi_fallback_wav(text: str, wav_path: Path) -> List[WordTiming]:
     return [WordTiming(text=tok, start=i * step, end=(i + 1) * step) for i, tok in enumerate(tokens)]
 
 
+async def _stream_edge_tts(text: str, voice: str, rate: str, pitch: str) -> tuple[bytes, List[WordTiming]]:
+    """Stream one Edge TTS synthesis pass (meant to be bounded by asyncio.wait_for)."""
+    communicate = edge_tts.Communicate(
+        text, voice=voice, rate=rate, pitch=pitch, boundary="WordBoundary"
+    )
+    words: List[WordTiming] = []
+    audio_bytes = bytearray()
+    async for chunk in communicate.stream():
+        ctype = chunk.get("type")
+        if ctype == "audio":
+            audio_bytes.extend(chunk["data"])
+        elif ctype == "WordBoundary":
+            offset_s = chunk["offset"] / 10_000_000.0
+            dur_s = chunk["duration"] / 10_000_000.0
+            words.append(WordTiming(text=chunk["text"], start=offset_s, end=offset_s + max(dur_s, 0.08)))
+    return bytes(audio_bytes), words
+
+
 async def _synthesize_scene(
     text: str,
     voice: str,
@@ -101,33 +119,27 @@ async def _synthesize_scene(
     mp3_path: Path,
     pitch: str = "+0Hz",
     language: str = "en",
+    attempt_timeout: float = 15.0,
 ) -> List[WordTiming]:
-    """Synthesize a single scene's narration with retries, same-language fallbacks, and offline backup."""
-    lang_pair = LANGUAGE_VOICES.get(normalize_language(language), LANGUAGE_VOICES["en"])
+    """Synthesize a single scene's narration with bounded timeouts, fallbacks, and offline backup."""
+    norm_lang = normalize_language(language)
+    lang_pair = LANGUAGE_VOICES.get(norm_lang, LANGUAGE_VOICES["en"])
     voice_candidates = []
-    for v in (voice, lang_pair[1], lang_pair[0], "en-IN-NeerjaNeural"):
+    extra = (voice, lang_pair[1], lang_pair[0]) + (("en-IN-NeerjaNeural",) if norm_lang == "en" else ())
+    for v in extra:
         if v and v not in voice_candidates:
             voice_candidates.append(v)
 
     last_exc: Exception | None = None
-    for v in voice_candidates:
+    for v in voice_candidates[:3]:
         for attempt in range(2):
             try:
-                communicate = edge_tts.Communicate(
-                    text, voice=v, rate=rate, pitch=pitch, boundary="WordBoundary"
+                audio_bytes, words = await asyncio.wait_for(
+                    _stream_edge_tts(text, v, rate, pitch),
+                    timeout=attempt_timeout,
                 )
-                words: List[WordTiming] = []
-                audio_bytes = bytearray()
-                async for chunk in communicate.stream():
-                    ctype = chunk.get("type")
-                    if ctype == "audio":
-                        audio_bytes.extend(chunk["data"])
-                    elif ctype == "WordBoundary":
-                        offset_s = chunk["offset"] / 10_000_000.0
-                        dur_s = chunk["duration"] / 10_000_000.0
-                        words.append(WordTiming(text=chunk["text"], start=offset_s, end=offset_s + max(dur_s, 0.08)))
                 if audio_bytes:
-                    mp3_path.write_bytes(bytes(audio_bytes))
+                    mp3_path.write_bytes(audio_bytes)
                     # Fallback if a specific regional voice didn't emit WordBoundary events
                     if not words:
                         pcm_tmp = _mp3_to_pcm_mono(mp3_path)
@@ -139,7 +151,7 @@ async def _synthesize_scene(
                     return words
             except Exception as exc:
                 last_exc = exc
-                await asyncio.sleep(1.0 * (attempt + 1))
+                await asyncio.sleep(0.6 * (attempt + 1))
 
     if platform.system() == "Windows":
         return _sapi_fallback_wav(text, mp3_path)

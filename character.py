@@ -171,4 +171,4 @@ def render_fox_anchor(
         d.text((126, desk_y + 47), "LIVE", font=font_small, fill=(255, 255, 255, 255), anchor="mm")
         d.text((cx + 42, desk_y + 47), desk_label, font=font_small, fill=(220, 230, 248, 240), anchor="mm")
 
-    return canvas.resize(size, resample=Image.Resampling.LANCZOS)
+    return canvas.resize(size, resample=Image.Resampling.BILINEAR)

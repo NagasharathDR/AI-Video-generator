@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from PIL import Image
 
@@ -22,10 +25,10 @@ VISUAL_TO_PROP: Dict[str, str] = {
     "cricket_ipl": "cricket_ipl.png",
     "geo_globe": "geo_globe.png",
     "economy_chart": "economy_chart.png",
-    "alert_plane": "india_news.png",
+    "alert_plane": "aviation_flight.png",
     "india_hubs": "india_news.png",
     "cloud_error": "tech_cloud.png",
-    "check_takeoff": "india_news.png",
+    "check_takeoff": "aviation_flight.png",
     "question_cta": "breaking_alert.png",
 }
 
@@ -43,15 +46,45 @@ TOPIC_RULES: list[tuple[tuple[str, ...], str, str]] = [
     (
         ("ipl", "cricket", "bcci", "wicket", "auction", "bat", "bowler", "stadium", "kohli", "rohit", "stokes", "pathirana", "csk", "mi ", "rcb", "kkr", "test", "odi", "t20"),
         "cricket_ipl.png",
-        "cricket bat ball stadium",
+        "cricket stadium night",
     ),
     (
-        ("ai", "tech", "cloud", "microsoft", "azure", "server", "cyber", "isro", "satellite", "chip", "app", "digital", "software", "upi"),
+        ("flight", "airline", "airport", "dgca", "indigo", "air india", "aviation", "plane", "jet", "runway"),
+        "aviation_flight.png",
+        "commercial airplane airport runway",
+    ),
+    (
+        ("isro", "rocket", "satellite", "space", "orbit", "nasa", "moon", "mars", "launch"),
+        "science_space.png",
+        "rocket space satellite orbit",
+    ),
+    (
+        ("rescue", "flood", "earthquake", "cyclone", "disaster", "ndrf", "emergency", "mine", "evacuate", "fire", "accident"),
+        "rescue_emergency.png",
+        "emergency rescue responders",
+    ),
+    (
+        ("oil", "crude", "petrol", "diesel", "fuel", "lpg", "opec", "hormuz", "pipeline", "energy", "solar", "gas", "tanker"),
+        "energy_oil.png",
+        "oil tanker ship energy",
+    ),
+    (
+        ("olympics", "chess", "badminton", "football", "fifa", "hockey", "champion", "trophy", "tournament", "medal"),
+        "sports_trophy.png",
+        "sports stadium trophy",
+    ),
+    (
+        ("ai", "tech", "cloud", "microsoft", "azure", "server", "cyber", "chip", "app", "digital", "software", "upi"),
         "tech_cloud.png",
-        "futuristic technology data server",
+        "data center technology server",
     ),
     (
-        ("geopolitics", "g20", "summit", "trade", "trump", "putin", "xi", "ukraine", "russia", "china", "us ", "usa", "world", "foreign", "border", "war", "energy", "hormuz"),
+        ("parliament", "modi", "minister", "cabinet", "lok sabha", "rajya sabha", "election", "bill", "scheme", "yojana", "policy", "govt", "government"),
+        "parliament_govt.png",
+        "new delhi parliament building",
+    ),
+    (
+        ("geopolitics", "g20", "summit", "trade", "trump", "putin", "xi", "ukraine", "russia", "china", "us ", "usa", "world", "foreign", "border", "war"),
         "geo_globe.png",
         "planet earth globe space",
     ),
@@ -61,7 +94,7 @@ TOPIC_RULES: list[tuple[tuple[str, ...], str, str]] = [
         "stock market finance chart",
     ),
     (
-        ("india", "modi", "parliament", "delhi", "minister", "cabinet", "election", "state", "scheme", "yojana", "rescue", "mine"),
+        ("india", "delhi", "state"),
         "india_news.png",
         "new delhi india architecture",
     ),
@@ -93,11 +126,18 @@ def _match_topic_prop(scene: dict) -> Optional[str]:
     return VISUAL_TO_PROP.get(str(scene.get("visual", "")).strip())
 
 
-def _download_valid_image(img_url: str, dest: Path) -> Optional[Path]:
+_UNSAFE_IMAGE_TERMS = (
+    "person", "people", "human", "face", "faces", "portrait", "selfie", "man", "woman",
+    "men", "women", "boy", "girl", "politician", "minister", "cricketer", "player", "actor",
+    "celebrity", "modi", "rahul", "trump", "putin", "biden", "xi", "kohli", "rohit", "dhoni",
+    "stokes", "pathirana", "bcci", "ipl", "csk", "rcb", "kkr", "logo", "logos", "brand",
+    "trademark", "watermark", "text", "words", "caption", "jersey",
+)
+
+
+def _save_validated_image_bytes(raw: bytes, dest: Path) -> Optional[Path]:
+    """Write raw image bytes to `dest`, verify with Pillow, and normalize to RGB JPEG/PNG."""
     try:
-        req = urllib.request.Request(img_url, headers={"User-Agent": "DailyNewsReels/2.0 (https://github.com)"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read()
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(raw)
         with Image.open(dest) as im:
@@ -106,6 +146,85 @@ def _download_valid_image(img_url: str, dest: Path) -> Optional[Path]:
     except Exception:
         if dest.exists():
             dest.unlink(missing_ok=True)
+        return None
+
+
+def _download_valid_image(img_url: str, dest: Path) -> Optional[Path]:
+    try:
+        req = urllib.request.Request(img_url, headers={"User-Agent": "DailyNewsReels/4.0 (https://github.com)"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read()
+        return _save_validated_image_bytes(raw, dest)
+    except Exception:
+        return None
+
+
+def _build_safe_ai_prompt(scene: dict) -> str:
+    """Sanitize LLM prompt into a strictly generic, person-free, logo-free 3D studio description."""
+    raw = str(scene.get("ai_image_prompt") or scene.get("image_query") or "").strip()
+    cleaned = raw
+    for term in _UNSAFE_IMAGE_TERMS:
+        cleaned = re.sub(rf"\b{re.escape(term)}\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
+    if len(cleaned) < 8:
+        cleaned = _extract_topic_query(scene)
+    return (
+        f"{cleaned}, 3D editorial newsroom illustration, dark navy broadcast studio lighting, "
+        "sharp focus, no people, no human faces, no logos, no text, no watermarks"
+    )
+
+
+def _generate_pollinations_image(prompt: str, dest: Path) -> Optional[Path]:
+    """Generate a generic scene image via Pollinations.ai (requires POLLINATIONS_API_KEY for watermark-free output)."""
+    q = urllib.parse.quote(prompt)
+    api_key = os.getenv("POLLINATIONS_API_KEY", "").strip()
+    if api_key:
+        url = f"https://gen.pollinations.ai/image/{q}?width=768&height=432&nologo=true&safe=true"
+        headers = {"Authorization": f"Bearer {api_key}", "User-Agent": "DailyNewsReels/4.0"}
+    elif os.getenv("ALLOW_ANON_POLLINATIONS", "").strip().lower() in ("1", "true", "yes"):
+        url = f"https://image.pollinations.ai/prompt/{q}?width=768&height=432&nologo=true&safe=true"
+        headers = {"User-Agent": "DailyNewsReels/4.0"}
+    else:
+        # Anonymous image.pollinations.ai stamps a corner watermark that Vision Gate rejects; skip wasted fetch
+        return None
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            raw = resp.read()
+        return _save_validated_image_bytes(raw, dest)
+    except Exception:
+        return None
+
+
+def _generate_cloudflare_flux_image(prompt: str, dest: Path) -> Optional[Path]:
+    """Generate a generic scene image via Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)."""
+    acct_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+    if not acct_id or not token:
+        return None
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acct_id}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    body = json.dumps({"prompt": prompt, "steps": 4}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "DailyNewsReels/4.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            ctype = str(resp.headers.get("Content-Type", "")).lower()
+            raw = resp.read()
+        if "application/json" in ctype or raw.lstrip().startswith(b"{"):
+            data = json.loads(raw.decode("utf-8"))
+            b64 = data.get("result", {}).get("image") or data.get("image")
+            if not b64:
+                return None
+            raw = base64.b64decode(b64)
+        return _save_validated_image_bytes(raw, dest)
+    except Exception:
         return None
 
 
@@ -158,39 +277,311 @@ def _fetch_pexels_photo(query: str, cache_dir: Path) -> Optional[Path]:
         return None
 
 
-def _fetch_openverse_cc0(query: str, cache_dir: Path) -> Optional[Path]:
-    """Fetch strictly CC0 / Public Domain images from Openverse (zero API key required)."""
+def _fetch_openverse_candidates(query: str, limit: int = 5) -> List[dict]:
+    """Return up to `limit` strictly CC0 / PDM candidates from Openverse (no API key required)."""
     if not query or os.getenv("ENABLE_OPENVERSE_CC0", "true").strip().lower() in ("0", "false", "no"):
-        return None
-    slug = hashlib.sha1(query.encode("utf-8")).hexdigest()[:12]
-    dest = cache_dir / f"openverse_{slug}.jpg"
-    if dest.exists() and dest.stat().st_size > 2000:
-        return dest
+        return []
     try:
         q = urllib.parse.quote_plus(query)
-        url = f"https://api.openverse.org/v1/images/?q={q}&license=cc0,pdm&page_size=5"
-        req = urllib.request.Request(url, headers={"User-Agent": "DailyNewsReels/2.0"})
+        url = f"https://api.openverse.org/v1/images/?q={q}&license=cc0,pdm&page_size={max(limit, 6)}"
+        req = urllib.request.Request(url, headers={"User-Agent": "DailyNewsReels/4.0"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+        out: List[dict] = []
         for item in data.get("results", []):
             lic = str(item.get("license", "")).lower()
             if lic not in ("cc0", "pdm"):
                 continue
-            for candidate_url in (item.get("thumbnail"), item.get("url")):
-                if candidate_url:
-                    saved = _download_valid_image(candidate_url, dest)
-                    if saved is not None:
-                        return saved
-        return None
+            thumb = item.get("thumbnail") or item.get("url")
+            full = item.get("url") or thumb
+            if not thumb:
+                continue
+            out.append(
+                {
+                    "thumb_url": thumb,
+                    "full_url": full,
+                    "title": str(item.get("title", "")).strip(),
+                    "license": lic,
+                }
+            )
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def _download_thumb_jpeg(img_url: str, max_side: int = 384) -> Optional[bytes]:
+    """Download an image URL in-memory and resize to compact JPEG bytes for Vision inspection."""
+    try:
+        req = urllib.request.Request(img_url, headers={"User-Agent": "DailyNewsReels/4.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read()
+        with Image.open(io.BytesIO(raw)) as im:
+            rgb = im.convert("RGB")
+            rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=80)
+            return buf.getvalue()
     except Exception:
         return None
 
 
+def _parse_vision_index(txt: str, count: int) -> Optional[int]:
+    match = re.search(r"\{.*\}", txt.strip(), flags=re.DOTALL)
+    if not match:
+        return None
+    parsed = json.loads(match.group(0))
+    idx = int(parsed.get("index", -1))
+    return idx if 0 <= idx < count else -1
+
+
+def _build_vision_prompt(scene: dict, count: int) -> str:
+    headline = str(scene.get("headline", "")).replace("\n", " ").strip()
+    tag = str(scene.get("tag", "")).strip()
+    narration = str(scene.get("narration", "")).strip()
+    query = str(scene.get("ai_image_prompt") or scene.get("image_query") or "").strip()
+    return (
+        f"You are verifying candidate visual(s) for a vertical news Reel scene.\n"
+        f"Tag: {tag}\n"
+        f"Headline: {headline}\n"
+        f"Narration: {narration}\n"
+        f"Intended visual description: {query}\n\n"
+        f"Below are {count} numbered candidate image(s) (0 to {count - 1}).\n"
+        f"Pick the SINGLE best candidate index that cleanly illustrates this news scene, "
+        f"with NO recognizable real people or faces, NO brand logos, NO watermarks, and NO garbled or dense text.\n"
+        f"If NONE cleanly fit or any rule is violated, return -1.\n"
+        f"Respond ONLY with JSON: {{\"index\": <integer from -1 to {count - 1}>, \"reason\": \"short reason\"}}"
+    )
+
+
+def _call_gemini_vision_pick(scene: dict, candidates: List[dict], thumbs: List[bytes]) -> Optional[int]:
+    """Ask Gemini Flash Vision to pick index 0..N-1, -1 to reject, or None on provider failure."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    parts: List[dict] = [{"text": _build_vision_prompt(scene, len(thumbs))}]
+    for idx, img_bytes in enumerate(thumbs):
+        title = candidates[idx].get("title", "")
+        parts.append({"text": f"Candidate {idx} ({title[:60]}):"})
+        parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(img_bytes).decode("ascii")}})
+
+    primary = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip()
+    models: List[str] = []
+    for m in (primary, "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"):
+        if m and m not in models:
+            models.append(m)
+
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 256, "responseMimeType": "application/json"},
+        }
+        try:
+            body = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = data["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = _parse_vision_index(txt, len(thumbs))
+            if parsed is not None:
+                return parsed
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 429, 500, 502, 503, 504):
+                continue
+            return None
+        except Exception:
+            continue
+    return None
+
+
+def _call_openrouter_vision_pick(scene: dict, candidates: List[dict], thumbs: List[bytes]) -> Optional[int]:
+    """OpenRouter multimodal free Vision fallback when Gemini Vision hits quota or outage."""
+    api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    content: List[dict] = [{"type": "text", "text": _build_vision_prompt(scene, len(thumbs))}]
+    for idx, img_bytes in enumerate(thumbs):
+        title = candidates[idx].get("title", "")
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        content.append({"type": "text", "text": f"Candidate {idx} ({title[:60]}):"})
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+
+    primary = os.getenv("OPENROUTER_VISION_MODEL", "google/gemma-4-31b-it:free").strip()
+    models: List[str] = []
+    for m in (primary, "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"):
+        if m and m not in models:
+            models.append(m)
+
+    for model in models:
+        payload = {
+            "model": model,
+            "temperature": 0.1,
+            "max_tokens": 200,
+            "messages": [{"role": "user", "content": content}],
+        }
+        try:
+            req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://localhost",
+                    "X-Title": "DailyIndiaReels",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = data["choices"][0]["message"]["content"]
+            parsed = _parse_vision_index(txt, len(thumbs))
+            if parsed is not None:
+                return parsed
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 429, 500, 502, 503, 504):
+                continue
+            return None
+        except Exception:
+            continue
+    return None
+
+
+def _call_vision_pick(scene: dict, candidates: List[dict], thumbs: List[bytes]) -> int:
+    """Multi-LLM Vision chain: try Gemini Flash Vision first, then OpenRouter Vision on outage."""
+    gem_res = _call_gemini_vision_pick(scene, candidates, thumbs)
+    if gem_res is not None:
+        return gem_res
+    or_res = _call_openrouter_vision_pick(scene, candidates, thumbs)
+    return or_res if or_res is not None else -1
+
+
+def pick_best_image_with_vision(scene: dict, candidates: List[dict]) -> Optional[dict]:
+    """Download up to 5 thumbnails and filter with Multi-LLM Vision; return None if none fit."""
+    if not candidates:
+        return None
+    valid_cands: List[dict] = []
+    thumbs: List[bytes] = []
+    for cand in candidates[:5]:
+        url = cand.get("thumb_url") or cand.get("full_url")
+        if not url:
+            continue
+        tb = _download_thumb_jpeg(url)
+        if tb:
+            valid_cands.append(cand)
+            thumbs.append(tb)
+    if not valid_cands:
+        return None
+
+    vision_enabled = os.getenv("ENABLE_VISION_IMAGE_CHECK", "true").strip().lower() not in ("0", "false", "no")
+    if not vision_enabled:
+        return valid_cands[0]
+
+    chosen_idx = _call_vision_pick(scene, valid_cands, thumbs)
+    if 0 <= chosen_idx < len(valid_cands):
+        return valid_cands[chosen_idx]
+    return None
+
+
+def _verify_generated_image_with_vision(scene: dict, img_path: Path) -> bool:
+    """Check an AI-generated image via Multi-LLM Vision to block faces, logos, text, or mismatches."""
+    if os.getenv("ENABLE_VISION_IMAGE_CHECK", "true").strip().lower() in ("0", "false", "no"):
+        return True
+    try:
+        with Image.open(img_path) as im:
+            rgb = im.convert("RGB")
+            rgb.thumbnail((384, 384), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=82)
+            thumb = buf.getvalue()
+    except Exception:
+        return False
+    idx = _call_vision_pick(scene, [{"title": _build_safe_ai_prompt(scene)}], [thumb])
+    return idx == 0
+
+
+def _fetch_ai_generic_image(scene: dict, cache_dir: Path) -> Optional[Path]:
+    """Generate a person-free, logo-free generic visual via free AI providers + Vision gate."""
+    if os.getenv("ENABLE_AI_IMAGE_GEN", "true").strip().lower() in ("0", "false", "no"):
+        return None
+    prompt = _build_safe_ai_prompt(scene)
+    headline_key = str(scene.get("headline", "")).strip()
+    slug = hashlib.sha1(f"{prompt}|{headline_key}".encode("utf-8")).hexdigest()[:12]
+    dest = cache_dir / f"ai_gen_{slug}.jpg"
+    rej_marker = cache_dir / f"ai_gen_{slug}.rejected"
+    if rej_marker.exists():
+        return None
+    if dest.exists() and dest.stat().st_size > 2000:
+        return dest
+
+    generated = _generate_pollinations_image(prompt, dest)
+    if generated is None:
+        generated = _generate_cloudflare_flux_image(prompt, dest)
+    if generated is None:
+        return None
+
+    if not _verify_generated_image_with_vision(scene, generated):
+        generated.unlink(missing_ok=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        rej_marker.write_text("rejected_by_vision", encoding="utf-8")
+        return None
+    return generated
+
+
+def _fetch_openverse_cc0(query: str, cache_dir: Path, scene: Optional[dict] = None) -> Optional[Path]:
+    """Fetch strictly CC0 / Public Domain images from Openverse, gated by Gemini Vision."""
+    if not query or os.getenv("ENABLE_OPENVERSE_CC0", "true").strip().lower() in ("0", "false", "no"):
+        return None
+    headline_key = str((scene or {}).get("headline", "")).strip()
+    slug = hashlib.sha1(f"{query}|{headline_key}".encode("utf-8")).hexdigest()[:12]
+    dest = cache_dir / f"openverse_v4_{slug}.jpg"
+    if dest.exists() and dest.stat().st_size > 2000:
+        return dest
+    candidates = _fetch_openverse_candidates(query, limit=5)
+    if not candidates:
+        return None
+    chosen = pick_best_image_with_vision(scene or {"image_query": query}, candidates)
+    if not chosen:
+        return None
+    for candidate_url in (chosen.get("full_url"), chosen.get("thumb_url")):
+        if candidate_url:
+            saved = _download_valid_image(candidate_url, dest)
+            if saved is not None:
+                return saved
+    return None
+
+
+def _resolve_prop_path(scene: dict) -> tuple[Optional[Path], str]:
+    explicit = Path(str(scene.get("prop", "")).strip()).name
+    if explicit:
+        explicit_path = PROPS_DIR / explicit
+        if explicit_path.exists():
+            return explicit_path, ""
+    prop_name = _match_topic_prop(scene) or "breaking_alert.png"
+    prop_path = PROPS_DIR / prop_name
+    if prop_path.exists():
+        return prop_path, ""
+    fallback = PROPS_DIR / "breaking_alert.png"
+    return (fallback, "") if fallback.exists() else (None, "")
+
+
 def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], str]:
-    """Return (image_path, source_label) matched directly to the scene's actual news topic."""
+    """Return (image_path, source_label) honoring LLM media_mode, AI gen, Vision gate, and 3D props."""
     visual = str(scene.get("visual", "")).strip()
-    if visual in INTERACTIVE_ONLY_VISUALS:
+    media_mode = str(scene.get("media_mode", "")).strip().lower()
+    if visual in INTERACTIVE_ONLY_VISUALS or media_mode == "interactive":
         return None, ""
+
+    if media_mode == "studio_prop":
+        return _resolve_prop_path(scene)
+
+    if media_mode == "ai_generic":
+        ai_path = _fetch_ai_generic_image(scene, work_dir)
+        if ai_path is not None:
+            return ai_path, "Visual: AI Studio"
+        return _resolve_prop_path(scene)
 
     query = _extract_topic_query(scene)
     if query:
@@ -202,13 +593,59 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
         if pexels_path is not None:
             return pexels_path, "Photo: Pexels"
 
-        openverse_path = _fetch_openverse_cc0(query, work_dir)
+        openverse_path = _fetch_openverse_cc0(query, work_dir, scene=scene)
         if openverse_path is not None:
             return openverse_path, "Photo: Openverse CC0"
 
-    prop_name = _match_topic_prop(scene) or "breaking_alert.png"
-    prop_path = PROPS_DIR / prop_name
-    if prop_path.exists():
-        return prop_path, ""
-    fallback = PROPS_DIR / "breaking_alert.png"
-    return (fallback, "") if fallback.exists() else (None, "")
+    return _resolve_prop_path(scene)
+
+
+def _compatible_props_for_scene(scene: dict) -> List[str]:
+    """Return ordered topic-safe studio prop alternatives so no image repeats inside a single Reel."""
+    text = f"{scene.get('tag', '')} {scene.get('headline', '')} {scene.get('narration', '')} {scene.get('image_query', '')}".lower()
+    if _has_term(text, ("ipl", "cricket", "bcci", "wicket", "auction", "bat", "bowler", "stadium", "kohli", "rohit", "olympics", "medal", "trophy", "tournament", "champion")):
+        return ["cricket_ipl.png", "sports_trophy.png", "calendar_schedule.png"]
+    if _has_term(text, ("court", "supreme", "high court", "judge", "bail", "verdict", "legal", "case", "law", "petition", "parliament", "minister", "cabinet", "election", "modi")):
+        return ["court_law.png", "parliament_govt.png", "india_news.png", "breaking_alert.png"]
+    if _has_term(text, ("gold", "silver", "sensex", "nifty", "stock", "share", "market", "rbi", "rupee", "inflation", "gdp", "tax", "tariff", "economy", "bank", "oil", "crude", "energy")):
+        return ["economy_chart.png", "energy_oil.png", "india_news.png"]
+    if _has_term(text, ("isro", "rocket", "satellite", "space", "ai", "tech", "cloud", "cyber", "chip", "digital", "upi")):
+        return ["tech_cloud.png", "science_space.png", "geo_globe.png"]
+    if _has_term(text, ("flight", "airline", "airport", "dgca", "aviation", "plane", "jet")):
+        return ["aviation_flight.png", "geo_globe.png", "india_news.png"]
+    if _has_term(text, ("rescue", "flood", "earthquake", "cyclone", "disaster", "emergency", "fire", "warning")):
+        return ["rescue_emergency.png", "breaking_alert.png", "india_news.png"]
+    return ["india_news.png", "parliament_govt.png", "geo_globe.png", "breaking_alert.png"]
+
+
+def resolve_unique_scene_image(scene: dict, work_dir: Path, used_paths: set[str]) -> tuple[Optional[Path], str]:
+    """Resolve a scene image without repeating any already-used visual in the same video."""
+    img_path, credit = resolve_scene_image(scene, work_dir)
+    if img_path is None:
+        return None, ""
+
+    key = str(img_path.resolve())
+    if key not in used_paths:
+        used_paths.add(key)
+        return img_path, credit
+
+    # Already used earlier in this video: try Vision-gated Openverse CC0 first if not tried yet
+    if str(scene.get("media_mode", "")).strip().lower() in ("studio_prop", "ai_generic"):
+        q = _extract_topic_query(scene)
+        if q:
+            ov = _fetch_openverse_cc0(q, work_dir, scene=scene)
+            if ov is not None and str(ov.resolve()) not in used_paths:
+                used_paths.add(str(ov.resolve()))
+                return ov, "Photo: Openverse CC0"
+
+    # Next try an unused topic-compatible studio prop
+    for cand_name in _compatible_props_for_scene(scene):
+        cand_path = PROPS_DIR / cand_name
+        if cand_path.exists():
+            ck = str(cand_path.resolve())
+            if ck not in used_paths:
+                used_paths.add(ck)
+                return cand_path, ""
+
+    # Fallback: drop static image so renderer shows native animated vector card instead of duplicate
+    return None, ""
