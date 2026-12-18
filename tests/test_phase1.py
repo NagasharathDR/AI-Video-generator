@@ -883,6 +883,95 @@ class V2PipelineTests(unittest.TestCase):
         self.assertEqual(len(sent_msgs), 2)
         self.assertTrue(any("Done! Review your video below." in e[2] for e in edits))
 
+    def test_v5_freshness_bunty_tech_templates_and_end_ad(self) -> None:
+        from datetime import datetime, timedelta
+        from fetch_news import IST, is_within_freshness_window
+        from llm_brain import append_sponsor_ad_scene
+        from media_fetcher import _extract_topic_query
+        from renderer import DAILY_TEMPLATES, _draw_visual, _load_font, resolve_daily_template
+        from PIL import ImageDraw
+        import telegram_bot
+
+        # 1) Strict freshness gate: same IST day OR day-1 <= 12h old allowed; >12h yesterday & 48h blocked
+        now_ist = datetime(2026, 12, 18, 10, 0, tzinfo=IST)  # 10:00 AM Dec 18
+        same_day = datetime(2026, 12, 18, 1, 0, tzinfo=IST)   # 9h ago, same day -> PASS
+        prev_10h = datetime(2026, 12, 17, 23, 55, tzinfo=IST) # ~10.1h ago, day-1 <=12h -> PASS
+        prev_16h = datetime(2026, 12, 17, 18, 0, tzinfo=IST)  # 16h ago, day-1 >12h -> REJECT
+        self.assertTrue(is_within_freshness_window(same_day, 9.0, now_ist=now_ist))
+        self.assertTrue(is_within_freshness_window(prev_10h, 10.1, now_ist=now_ist))
+        self.assertFalse(is_within_freshness_window(prev_16h, 16.0, now_ist=now_ist))
+        self.assertFalse(is_within_freshness_window(None, 999.0, now_ist=now_ist))
+
+        # 2) Free Bunty voice preset resolves Indian male Edge TTS at +12%/+5Hz (+14%/+6Hz on hook)
+        bunty_story = {"language": "en", "voice_mode": "bunty"}
+        self.assertEqual(resolve_scene_voice(bunty_story, {}, 0), ("en-IN-PrabhatNeural", "+14%", "+6Hz"))
+        self.assertEqual(resolve_scene_voice(bunty_story, {}, 1), ("en-IN-PrabhatNeural", "+12%", "+5Hz"))
+        bunty_hi = {"language": "hi", "voice_mode": "bunty"}
+        self.assertEqual(resolve_scene_voice(bunty_hi, {}, 1), ("hi-IN-MadhurNeural", "+12%", "+5Hz"))
+
+        # 3) AI/Tech query variety & ai_generic fallback without Pollinations/Cloudflare tries B-roll/Openverse before props
+        q_robot = _extract_topic_query({"tag": "AI", "headline": "HUMANOD ROBOT BUILT", "narration": "A humanoid robot walks."})
+        self.assertEqual(q_robot, "humanoid robot technology")
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            fake_photo = tp / "tech_photo.jpg"
+            Image.new("RGB", (120, 120), (30, 90, 180)).save(fake_photo, format="JPEG")
+            with (
+                patch("media_fetcher._fetch_ai_generic_image", return_value=None),
+                patch("media_fetcher._fetch_public_video_clip", return_value=(None, "")),
+                patch("media_fetcher._fetch_openverse_cc0", return_value=fake_photo),
+            ):
+                resolved, credit = resolve_scene_image(
+                    {"visual": "cloud_error", "media_mode": "ai_generic", "prop": "tech_cloud.png", "headline": "CLOUD AI LAUNCH"},
+                    tp,
+                )
+                self.assertEqual(resolved, fake_photo)
+                self.assertEqual(credit, "Photo: Openverse CC0")
+
+        # 4) Daily template rotation & sponsor_ad deterministic append + render smoke
+        k0, _ = resolve_daily_template({}, day_index=0)
+        k1, _ = resolve_daily_template({}, day_index=1)
+        self.assertNotEqual(k0, k1)
+        ko, _ = resolve_daily_template({"template": "gold"}, day_index=0)
+        self.assertEqual(ko, "stadium_gold")
+        self.assertEqual(len(DAILY_TEMPLATES), 5)
+
+        st_ad = append_sponsor_ad_scene(
+            json.loads(json.dumps(SAMPLE_DIGEST_STORY)),
+            {"enabled": True, "brand": "Vibe Merch", "headline": "20% OFF TEES", "cta": "LINK IN BIO"},
+        )
+        self.assertEqual(st_ad["scenes"][-1]["visual"], "sponsor_ad")
+        self.assertTrue(st_ad["ad_enabled"])
+        fonts = {
+            "badge": _load_font("segoeuib.ttf", 34),
+            "poll": _load_font("segoeuib.ttf", 29),
+            "small_bold": _load_font("segoeuib.ttf", 24),
+            "stat": _load_font("segoeuib.ttf", 90),
+        }
+        img = Image.new("RGBA", (1080, 900), (14, 21, 38, 255))
+        _draw_visual(ImageDraw.Draw(img), "sponsor_ad", 540, 260, 1.5, 4.0, (255, 214, 10), st_ad["scenes"][-1], fonts)
+
+        # 5) Telegram /voice, /template, /ad input & 7-max story cap
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            with (
+                patch.object(telegram_bot, "DATA_DIR", tp),
+                patch.object(telegram_bot, "STATE_PATH", tp / "bot_state.json"),
+                patch.object(telegram_bot, "AD_CONFIG_PATH", tp / "ad_config.json"),
+                patch.object(telegram_bot, "AD_BANNER_PATH", tp / "ad_banner.jpg"),
+            ):
+                bot = telegram_bot.BotController(tg=None, chat_id="")
+                self.assertEqual(bot.max_stories, 7)
+                bot.handle_chat_command("/voice bunty")
+                self.assertEqual(bot.voice_mode, "bunty")
+                bot.handle_chat_command("/template gold")
+                self.assertEqual(bot.template_mode, "gold")
+                bot.handle_chat_command("/ad Vibe Merch | 20% OFF | Check Vibe Merch now | LINK IN BIO")
+                self.assertTrue(bot.ad_config["enabled"])
+                self.assertEqual(bot.ad_config["brand"], "Vibe Merch")
+                bot.handle_chat_command("/ad off")
+                self.assertFalse(bot.ad_config["enabled"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

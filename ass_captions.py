@@ -206,6 +206,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 events.append(
                     f"Dialogue: 2,{t0},{t1},Subtext,,0,0,0,,{{\\pos(540,{cy + 166})\\fad(140,60)}}{lbl}"
                 )
+            elif vis == "sponsor_ad":
+                brand = str(sc.get("ad_brand") or "").strip()
+                cta = str(sc.get("ad_cta") or "").strip()
+                if brand and not brand.isascii():
+                    events.append(
+                        f"Dialogue: 2,{t0},{t1},PollOption,,0,0,0,,{{\\an5\\pos(540,{cy - 44})\\fad(140,60)}}{_escape_ass(brand)}"
+                    )
+                if cta and not cta.isascii():
+                    events.append(
+                        f"Dialogue: 2,{t0},{t1},Tag,,0,0,0,,{{\\pos(540,{cy + 39})\\fad(140,60)}}{_escape_ass(cta)}"
+                    )
 
     out_ass.parent.mkdir(parents=True, exist_ok=True)
     out_ass.write_text(header + "\n".join(events) + "\n", encoding="utf-8-sig")

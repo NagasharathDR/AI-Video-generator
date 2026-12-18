@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from audio_engine import LANGUAGE_VOICES, normalize_language
@@ -25,8 +26,9 @@ ALLOWED_VISUALS = (
     "meme_pop",
     "interactive_poll",
     "question_cta",
+    "sponsor_ad",
 )
-ALLOWED_MEDIA_MODES = ("interactive", "studio_prop", "video_clip", "ai_generic", "openverse_cc0")
+ALLOWED_MEDIA_MODES = ("interactive", "studio_prop", "video_clip", "ai_generic", "openverse_cc0", "ad_banner")
 ALLOWED_PROPS = (
     "cricket_ipl.png",
     "geo_globe.png",
@@ -63,7 +65,7 @@ Return ONLY valid JSON matching this exact schema:
   "story_titles": ["Exact Headline 1", "Exact Headline 2", "Exact Headline 3"],
   "category": "Digest | India | Geopolitics | Cricket/IPL",
   "language": "en | hi | kn | ta | te",
-  "voice_mode": "dual_host | single_host",
+  "voice_mode": "dual_host | bunty | dual_bunty | single_host",
   "date_label": "DEC 16, 2026 • TOP 3 NEWS",
   "handle": "@dailyindiabrief",
   "presenter": "fox",
@@ -113,12 +115,13 @@ Return ONLY valid JSON matching this exact schema:
 
 Rules:
 - Keep the ENTIRE video in ONE consistent target language (never mix two languages inside the same video).
-- Write warm, natural, human-sounding spoken lines (no stiff robotic phrasing). Alternate "host": 0 and "host": 1 across stories in dual_host mode.
-- For a 3-story to 8-story digest: Scene 1 is a fast 1-sentence hook ("Five big stories breaking right now..."), Scenes 2..N cover each story with matching visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' ONLY for finance/markets/prices, 'counter' ONLY when highlighting a big number), and the final scene MUST end with an 'interactive_poll' listing ALL covered stories (1 through N) in "poll_options", whose narration explicitly asks viewers to **comment their favorite story number (e.g. 1 to N) AND hit like & subscribe** (written in the single target language!), with headline/subtext reflecting Comment, Like & Subscribe.
+- Write warm, natural, human-sounding spoken lines (no stiff robotic phrasing). Alternate "host": 0 and "host": 1 across stories in dual_host/dual_bunty modes.
+- COLD-OPEN HOOK RULE: Scene 1 MUST be an ultra-short punchy cold open of **ONLY 5 to 7 spoken words** (~1.5-2 seconds max, e.g. "Five big stories — wait for number five!"). NEVER open with a slow multi-clause intro or channel welcome.
+- For a 3-story to 7-story digest: Scene 1 is the 5-7 word hook, Scenes 2..N cover each story concisely (**11 to 14 words each**, keeping total video comfortably under 70s) with matching visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' ONLY for finance/markets/prices, 'counter' ONLY when highlighting a big number), and the final scene MUST end with an 'interactive_poll' listing ALL covered stories (1 through N) in "poll_options", whose narration explicitly asks viewers to **comment their favorite story number (e.g. 1 to N) AND hit like & subscribe** (written in the single target language!), with headline/subtext reflecting Comment, Like & Subscribe.
 - Always set "media_mode" and "prop" for every scene:
   - Set "media_mode": "interactive" whenever "visual" is "counter", "meme_pop", or "interactive_poll".
   - Set "media_mode": "video_clip" for real-world topics with free Public Domain / CC0 motion footage (e.g., space/rockets, earth/climate, aviation/airports, parliament/cities, energy/solar) with a crisp 2-3 word "image_query" and backup "prop".
-  - Set "media_mode": "ai_generic" with a crisp symbolic "ai_image_prompt" when a custom generic object/environment visual fits the story well (e.g. "orbital weather satellite above curved blue earth", "electric high-speed passenger train on elevated viaduct", "container ship crossing sunlit ocean strait"). STRICTLY FORBIDDEN inside "ai_image_prompt": any real person, politician, cricketer, human face, brand logo, jersey crest, flag text, or words.
+  - Set "media_mode": "ai_generic" with a crisp symbolic "ai_image_prompt" when a custom generic object/environment visual fits the story well (e.g. "orbital weather satellite above curved blue earth", "electric high-speed passenger train on elevated viaduct", "container ship crossing sunlit ocean strait"). STRICTLY FORBIDDEN inside "ai_image_prompt": any real person, politician, cricketer, human face, brand logo, jersey crest, flag text, or words. For AI/tech/software stories, DO NOT default to microchips/semiconductors unless the story is specifically about chips — use varied scenes like humanoid robotics, smartphone UI, glowing data center aisles, code screens, or futuristic smart cities.
   - Set "media_mode": "studio_prop" (with the closest "prop" filename) when one of the 14 bundled 3D studio props matches cleanly or when the headline centers on named individuals.
   - Set "media_mode": "openverse_cc0" ONLY when a generic real-world CC0 photo makes sense, and always provide a backup "prop" in case no candidate passes Vision verification.
 - Never use the same "prop" filename twice in the same video—alternate across distinct 3D props, "openverse_cc0" photos, or "interactive" cards (`counter`, `meme_pop`) so every scene has a fresh visual.
@@ -355,7 +358,7 @@ def _sanitize_story(
     ver["fact_checks"] = fact_checks
 
     scenes = story.get("scenes", [])
-    story_scenes = [s for s in scenes[1:] if s.get("visual") != "interactive_poll"]
+    story_scenes = [s for s in scenes[1:] if s.get("visual") not in ("interactive_poll", "sponsor_ad")]
     fallback_titles = [str(s.get("headline", "")).strip() for s in story_scenes if str(s.get("headline", "")).strip()]
     if len(fallback_titles) < len(story.get("story_titles", [])):
         fallback_titles = [str(t).strip() for t in story.get("story_titles", []) if str(t).strip()]
@@ -498,6 +501,47 @@ def select_diverse_pool(
     return (pool + rest)[:limit]
 
 
+def append_sponsor_ad_scene(story: dict, ad_config: dict | None) -> dict:
+    """Append (or replace) a final optional sponsor/promo AD scene right after the closing poll."""
+    scenes = [s for s in story.get("scenes", []) if s.get("visual") != "sponsor_ad"]
+    if not ad_config or not ad_config.get("enabled"):
+        story["scenes"] = scenes
+        story["ad_enabled"] = False
+        return story
+
+    brand = str(ad_config.get("brand") or "").strip()
+    headline = str(ad_config.get("headline") or brand or "FEATURED OFFER").strip()
+    cta = str(ad_config.get("cta") or "LINK IN BIO").strip()
+    tag = str(ad_config.get("tag") or "SPONSORED").strip().upper()[:18]
+    narration = str(ad_config.get("narration") or "").strip()
+    if not narration:
+        prefix = f"Quick promo from {brand}: " if brand else "Quick promo: "
+        narration = f"{prefix}{headline}. {cta}."
+
+    img_raw = str(ad_config.get("image_path") or "").strip()
+    has_img = bool(img_raw and Path(img_raw).exists())
+    ad_scene = {
+        "tag": tag or "SPONSORED",
+        "headline": headline,
+        "subtext": cta,
+        "narration": narration,
+        "host": len(scenes) % 2,
+        "visual": "sponsor_ad",
+        "media_mode": "ad_banner" if has_img else "interactive",
+        "ad_image_path": img_raw if has_img else "",
+        "ad_cta": cta,
+        "ad_brand": brand,
+        "prop": "",
+        "mood": "smirk",
+        "sfx": "ding",
+        "accent": "#FFD60A",
+    }
+    scenes.append(ad_scene)
+    story["scenes"] = scenes
+    story["ad_enabled"] = True
+    return story
+
+
 def pick_and_write_story(
     candidates_payload: dict,
     style: str = "lively conversational broadcast",
@@ -508,24 +552,28 @@ def pick_and_write_story(
     story_count: int = 5,
     voice_mode: str = "dual_host",
     selected_candidates: List[dict] | None = None,
+    ad_config: dict | None = None,
+    template: str | None = None,
 ) -> Tuple[dict, str]:
-    """Write story.json from user-selected 5+ stories or auto-selected diverse pool."""
+    """Write story.json from user-selected (5..7 max) stories or auto-selected diverse pool."""
     lang = normalize_language(language)
     if selected_candidates:
-        top_pool = selected_candidates
-        count = len(selected_candidates)
+        top_pool = selected_candidates[:7]
+        count = len(top_pool)
+        words_range = "11-13 words each" if count >= 6 else "12-15 words each"
         selection_rule = (
             f"Cover EVERY SINGLE ONE of these {count} user-selected stories in order "
-            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene listing ALL {count} covered stories in poll_options with keys 1..{count} and asking viewers to comment their pick (1 to {count}) and like & subscribe, keeping total video ~55-65s)."
+            f"(1 punchy 5-7 word cold-open hook scene + {count} crisp story scenes of {words_range} + 1 closing interactive poll scene listing ALL {count} covered stories in poll_options with keys 1..{count} and asking viewers to comment their pick (1 to {count}) and like & subscribe, keeping total video ~55-68s)."
         )
     else:
         top_pool = select_diverse_pool(candidates_payload, skip_titles=skip_titles, category_hint=category_hint, limit=12)
         if not top_pool:
             raise LLMError("No corroborated non-repeating news candidates available.")
-        count = max(1, min(8, story_count))
+        count = max(1, min(7, story_count))
+        words_range = "11-13 words each" if count >= 6 else "12-15 words each"
         selection_rule = (
             f"Select the TOP {count} distinct, highest-weight, non-repeating stories from this verified pool "
-            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene listing ALL {count} covered stories in poll_options with keys 1..{count} and asking viewers to comment their pick (1 to {count}) and like & subscribe)."
+            f"(1 punchy 5-7 word cold-open hook scene + {count} crisp story scenes of {words_range} + 1 closing interactive poll scene listing ALL {count} covered stories in poll_options with keys 1..{count} and asking viewers to comment their pick (1 to {count}) and like & subscribe)."
         )
 
     today_label = datetime.now().strftime("%b %d, %Y").upper()
@@ -543,16 +591,17 @@ def pick_and_write_story(
         f"{json.dumps(top_pool, indent=2, ensure_ascii=False)}"
     )
     story, provider = call_free_llm_json(prompt)
-    return (
-        _sanitize_story(
-            story,
-            handle=handle,
-            chosen_candidates=top_pool[:count],
-            language=lang,
-            voice_mode=voice_mode,
-        ),
-        provider,
+    cleaned = _sanitize_story(
+        story,
+        handle=handle,
+        chosen_candidates=top_pool[:count],
+        language=lang,
+        voice_mode=voice_mode,
     )
+    if template:
+        cleaned["template"] = template
+    cleaned = append_sponsor_ad_scene(cleaned, ad_config)
+    return cleaned, provider
 
 
 def revise_story(
@@ -560,6 +609,7 @@ def revise_story(
     instruction: str,
     candidates_payload: dict,
     handle: str = "@dailyindiabrief",
+    ad_config: dict | None = None,
 ) -> Tuple[dict, str]:
     """Revise the current story or switch the whole video language from Telegram feedback."""
     top_pool = candidates_payload.get("corroborated_stories", [])[:8]
@@ -569,7 +619,11 @@ def revise_story(
     lang_desc = LANGUAGE_LABELS.get(target_lang, LANGUAGE_LABELS["en"])
     voice_mode = current_story.get("voice_mode", "dual_host")
     low = instruction.lower()
-    if "single host" in low or "one voice" in low:
+    if "dual bunty" in low:
+        voice_mode = "dual_bunty"
+    elif "bunty" in low:
+        voice_mode = "bunty"
+    elif "single host" in low or "one voice" in low:
         voice_mode = "single_host"
     elif "dual host" in low or "two voices" in low:
         voice_mode = "dual_host"
@@ -598,13 +652,14 @@ def revise_story(
             rev_ver["sources"] = prev_ver.get("sources", [])
         if len(rev_ver.get("fact_checks", [])) < len(prev_ver.get("fact_checks", [])):
             rev_ver["fact_checks"] = prev_ver.get("fact_checks", [])
-    return (
-        _sanitize_story(
-            revised,
-            handle=handle,
-            chosen_candidates=top_pool[:8],
-            language=target_lang,
-            voice_mode=voice_mode,
-        ),
-        provider,
+    cleaned = _sanitize_story(
+        revised,
+        handle=handle,
+        chosen_candidates=top_pool[:7],
+        language=target_lang,
+        voice_mode=voice_mode,
     )
+    if current_story.get("template") and not cleaned.get("template"):
+        cleaned["template"] = current_story["template"]
+    cleaned = append_sponsor_ad_scene(cleaned, ad_config)
+    return cleaned, provider

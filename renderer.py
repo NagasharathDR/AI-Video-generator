@@ -6,6 +6,7 @@ import math
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
@@ -66,17 +67,117 @@ def _ease_out_back(x: float) -> float:
 
 
 def _build_base_background() -> np.ndarray:
-    """Precompute a sleek dark navy gradient + subtle tech grid."""
-    y = np.linspace(0.0, 1.0, HEIGHT, dtype=np.float32)[:, None]
-    r = (9.0 + 10.0 * y).astype(np.float32)
-    g = (14.0 + 14.0 * y).astype(np.float32)
-    b = (30.0 + 22.0 * y).astype(np.float32)
-    bg = np.stack([np.broadcast_to(r, (HEIGHT, WIDTH)), np.broadcast_to(g, (HEIGHT, WIDTH)), np.broadcast_to(b, (HEIGHT, WIDTH))], axis=-1).copy()
+    return _build_themed_background(DAILY_TEMPLATES["cyber_midnight"])
 
-    # Subtle 72px grid
-    bg[::72, :, :] += 7.0
-    bg[:, ::72, :] += 7.0
-    return bg
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+DAILY_TEMPLATES: Dict[str, dict] = {
+    "cyber_midnight": {
+        "label": "Cyber Midnight",
+        "grad_top": (9, 14, 30),
+        "grad_bot": (19, 28, 52),
+        "pattern": "grid",
+        "card_fill": (15, 22, 40, 224),
+        "accent_override": None,
+        "decor": "hud_corners",
+    },
+    "breaking_red": {
+        "label": "Breaking TV",
+        "grad_top": (24, 9, 16),
+        "grad_bot": (44, 15, 26),
+        "pattern": "diagonal",
+        "card_fill": (24, 14, 24, 230),
+        "accent_override": (255, 59, 48),
+        "decor": "top_stripe",
+    },
+    "stadium_gold": {
+        "label": "Stadium Gold",
+        "grad_top": (7, 26, 20),
+        "grad_bot": (14, 44, 33),
+        "pattern": "rays",
+        "card_fill": (11, 30, 23, 228),
+        "accent_override": (255, 204, 0),
+        "decor": "double_border",
+    },
+    "clean_slate": {
+        "label": "Clean Editorial",
+        "grad_top": (12, 18, 28),
+        "grad_bot": (22, 32, 48),
+        "pattern": "dots",
+        "card_fill": (16, 24, 38, 226),
+        "accent_override": (46, 230, 168),
+        "decor": "minimal",
+    },
+    "sunset_magazine": {
+        "label": "Sunset Magazine",
+        "grad_top": (20, 13, 42),
+        "grad_bot": (42, 22, 54),
+        "pattern": "split",
+        "card_fill": (22, 18, 44, 226),
+        "accent_override": (255, 122, 56),
+        "decor": "left_bar",
+    },
+}
+
+TEMPLATE_KEYS = list(DAILY_TEMPLATES.keys())
+TEMPLATE_ALIASES = {
+    "cyber": "cyber_midnight",
+    "cyber_midnight": "cyber_midnight",
+    "breaking": "breaking_red",
+    "breaking_red": "breaking_red",
+    "gold": "stadium_gold",
+    "stadium": "stadium_gold",
+    "stadium_gold": "stadium_gold",
+    "slate": "clean_slate",
+    "editorial": "clean_slate",
+    "clean_slate": "clean_slate",
+    "magazine": "sunset_magazine",
+    "sunset": "sunset_magazine",
+    "sunset_magazine": "sunset_magazine",
+}
+
+
+def resolve_daily_template(story: dict | None = None, day_index: int | None = None) -> tuple[str, dict]:
+    """Return (template_key, config), rotating daily automatically unless overridden."""
+    raw = str((story or {}).get("template", "")).strip().lower()
+    if raw and raw != "auto" and raw in TEMPLATE_ALIASES:
+        key = TEMPLATE_ALIASES[raw]
+        return key, DAILY_TEMPLATES[key]
+    idx = day_index if day_index is not None else datetime.now(IST_TZ).timetuple().tm_yday
+    key = TEMPLATE_KEYS[idx % len(TEMPLATE_KEYS)]
+    return key, DAILY_TEMPLATES[key]
+
+
+def _build_themed_background(theme_cfg: dict) -> np.ndarray:
+    """Precompute 1080x1920 gradient + subtle geometric studio pattern per template."""
+    top = np.array(theme_cfg["grad_top"], dtype=np.float32)
+    bot = np.array(theme_cfg["grad_bot"], dtype=np.float32)
+    y = np.linspace(0.0, 1.0, HEIGHT, dtype=np.float32)[:, None, None]
+    bg = top[None, None, :] + (bot - top)[None, None, :] * y
+    bg = np.broadcast_to(bg, (HEIGHT, WIDTH, 3)).copy()
+
+    pat = theme_cfg.get("pattern", "grid")
+    if pat == "grid":
+        bg[::72, :, :] += 7.0
+        bg[:, ::72, :] += 7.0
+    elif pat == "diagonal":
+        yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH]
+        stripes = (((xx + yy) % 48) < 4).astype(np.float32)[:, :, None] * 6.0
+        bg += stripes
+    elif pat == "rays":
+        yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
+        ang = np.arctan2(yy - 420.0, xx - WIDTH * 0.5)
+        rays = (np.sin(ang * 14.0) > 0.72).astype(np.float32)[:, :, None] * 6.5
+        bg += rays
+    elif pat == "dots":
+        bg[::64, ::64, :] += 14.0
+        bg[1::64, 1::64, :] += 10.0
+    elif pat == "split":
+        yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH]
+        diag = (yy > (xx * 0.7 + 340)).astype(np.float32)[:, :, None] * 8.0
+        bg += diag
+    return np.clip(bg, 0, 255).astype(np.float32)
 
 
 def _build_radial_mask() -> np.ndarray:
@@ -113,8 +214,8 @@ def _draw_visual(
     enter = _ease_out_cubic(min(1.0, t_scene / 0.45))
     pulse = 0.5 + 0.5 * math.sin(t_scene * 4.2)
 
-    # Outer soft halo ring (skip for wide card layouts like polls/meme toasts)
-    if visual not in ("meme_pop", "interactive_poll"):
+    # Outer soft halo ring (skip for wide card layouts like polls/meme toasts/sponsor ads)
+    if visual not in ("meme_pop", "interactive_poll", "sponsor_ad"):
         ring_r = int((145 + 10 * pulse) * enter)
         if ring_r > 8:
             draw.ellipse(
@@ -433,6 +534,40 @@ def _draw_visual(
             lx, ly = pts[-1]
             draw.polygon([(lx + 12, ly - 10), (lx - 8, ly - 8), (lx + 6, ly + 8)], fill=(255, 214, 10, 255))
 
+    elif visual == "sponsor_ad":
+        # Pulsing promo spotlight card with brand highlight and CTA pill
+        pop_p = _ease_out_back(min(1.0, t_scene / 0.42))
+        pulse_glow = 0.5 + 0.5 * math.sin(t_scene * 5.0)
+        card_w = 780
+        card_h = 220
+        x0 = cx - card_w // 2
+        y0 = cy - card_h // 2 + int((1.0 - min(1.0, pop_p)) * 28)
+        draw.rounded_rectangle(
+            [x0 - 6, y0 - 6, x0 + card_w + 6, y0 + card_h + 6],
+            radius=32,
+            outline=(255, 214, 10, int(90 + 95 * pulse_glow)),
+            width=4,
+        )
+        draw.rounded_rectangle(
+            [x0, y0, x0 + card_w, y0 + card_h],
+            radius=28,
+            fill=(28, 24, 14, 236),
+            outline=(255, 214, 10, 240),
+            width=3,
+        )
+        brand = str(scene.get("ad_brand") or "FEATURED PROMO").strip()
+        cta = str(scene.get("ad_cta") or scene.get("subtext") or "LINK IN BIO").strip()
+        if not use_ass_text or brand.isascii():
+            draw.text((cx, y0 + 66), brand.upper()[:30], font=fonts["badge"], fill=(255, 235, 140, 255), anchor="mm")
+        btn_y0 = y0 + 116
+        draw.rounded_rectangle(
+            [cx - 280, btn_y0, cx + 280, btn_y0 + 66],
+            radius=33,
+            fill=(255, 214, 10, 245),
+        )
+        if not use_ass_text or cta.isascii():
+            draw.text((cx, btn_y0 + 33), cta[:36], font=fonts["poll"], fill=(16, 18, 26, 255), anchor="mm")
+
     else:
         # question_cta / generic badge
         scale_r = int(70 + 6 * pulse)
@@ -632,13 +767,15 @@ def render_video(
         "stat": _load_font("segoeuib.ttf", 90),
         "badge": _load_font("segoeuib.ttf", 34),
         "small_bold": _load_font("segoeuib.ttf", 24),
+        "tiny": _load_font("segoeuib.ttf", 19),
         "poll": _load_font("segoeuib.ttf", 29),
         "desk": _load_font("segoeuib.ttf", 32),
         "caption": _load_font("segoeuib.ttf", 48),
         "handle": _load_font("segoeuisl.ttf", 28),
     }
 
-    base_bg = _build_base_background()
+    _tmpl_key, tmpl_cfg = resolve_daily_template(story)
+    base_bg = _build_themed_background(tmpl_cfg)
     radial_mask = _build_radial_mask()
     bg_cache: Dict[Tuple[int, int, int], Image.Image] = {}
 
@@ -799,8 +936,12 @@ def render_video(
 
         sc = scenes[sa.index]
         t_scene = max(0.0, t - sa.start)
-        enter = _ease_out_cubic(min(1.0, t_scene / 0.38))
-        accent = _hex_to_rgb(sc.get("accent", "#00D4FF"))
+        enter = _ease_out_cubic(min(1.0, t_scene / 0.34))
+        base_accent = _hex_to_rgb(sc.get("accent", "#00D4FF"))
+        if tmpl_cfg.get("accent_override") and sc.get("visual") != "sponsor_ad" and (sa.index % 2 == 0):
+            accent = tmpl_cfg["accent_override"]
+        else:
+            accent = base_accent
 
         # Use cached glowing RGB background per accent color
         if accent not in bg_cache:
@@ -835,11 +976,15 @@ def render_video(
         else:
             draw.text((326, 137), f"{lang.upper()} BRIEF", font=fonts["header"], fill=(235, 242, 255, 245), anchor="mm")
 
-        # Story stepper dots on top right
+        # Story stepper dots on top right (supports up to 12 scenes cleanly)
         n_scenes = len(scenes)
-        if 2 <= n_scenes <= 10:
-            pill_d = 32 if n_scenes > 6 else 40
-            step_gap = 38 if n_scenes > 6 else 48
+        if 2 <= n_scenes <= 12:
+            if n_scenes > 8:
+                pill_d, step_gap, step_font = 28, 34, fonts["tiny"]
+            elif n_scenes > 6:
+                pill_d, step_gap, step_font = 32, 38, fonts["small_bold"]
+            else:
+                pill_d, step_gap, step_font = 40, 48, fonts["small_bold"]
             step_x = WIDTH - 72 - (n_scenes * step_gap)
             for s_i in range(n_scenes):
                 sx0 = step_x + s_i * step_gap
@@ -848,19 +993,43 @@ def render_video(
                 fill_c = (*accent, 245) if is_cur else (255, 255, 255, 36)
                 txt_c = (12, 16, 28, 255) if is_cur else (210, 220, 240, 200)
                 draw.ellipse([sx0, sy0, sx0 + pill_d, sy0 + pill_d], fill=fill_c)
-                draw.text((sx0 + pill_d // 2, 137), str(s_i + 1), font=fonts["small_bold"], fill=txt_c, anchor="mm")
+                draw.text((sx0 + pill_d // 2, 137), str(s_i + 1), font=step_font, fill=txt_c, anchor="mm")
 
-        # Main glass card (animated vertical slide)
-        slide_y = int((1.0 - enter) * 44)
+        # Main glass card (alternating vertical slide / subtle horizontal beat for retention + template decor)
+        slide_y = int((1.0 - enter) * 44) if sa.index % 2 == 0 else int((1.0 - enter) * 20)
+        slide_x = 0 if sa.index % 2 == 0 else int((1.0 - enter) * 48)
         card_top = (195 if has_presenter else 225) + slide_y
         card_bot = (1015 if has_presenter else 1265) + slide_y
+        card_left = 68 + slide_x
+        card_right = WIDTH - 68 + slide_x
         draw.rounded_rectangle(
-            [68, card_top, WIDTH - 68, card_bot],
+            [card_left, card_top, card_right, card_bot],
             radius=42,
-            fill=(15, 22, 40, 222),
-            outline=(*accent, 175),
+            fill=tmpl_cfg["card_fill"],
+            outline=(*accent, 185),
             width=4,
         )
+        decor = tmpl_cfg.get("decor", "hud_corners")
+        if decor == "hud_corners":
+            for cx_c, cy_c, dx, dy in [
+                (card_left + 20, card_top + 20, 26, 26),
+                (card_right - 20, card_top + 20, -26, 26),
+                (card_left + 20, card_bot - 20, 26, -26),
+                (card_right - 20, card_bot - 20, -26, -26),
+            ]:
+                draw.line([(cx_c, cy_c), (cx_c + dx, cy_c)], fill=(*accent, 210), width=4)
+                draw.line([(cx_c, cy_c), (cx_c, cy_c + dy)], fill=(*accent, 210), width=4)
+        elif decor == "top_stripe":
+            draw.rounded_rectangle([card_left + 32, card_top + 12, card_right - 32, card_top + 20], radius=4, fill=(*accent, 235))
+        elif decor == "double_border":
+            draw.rounded_rectangle(
+                [card_left + 12, card_top + 12, card_right - 12, card_bot - 12],
+                radius=34,
+                outline=(*accent, 95),
+                width=2,
+            )
+        elif decor == "left_bar":
+            draw.rounded_rectangle([card_left + 14, card_top + 48, card_left + 24, card_bot - 48], radius=5, fill=(*accent, 230))
 
         # Scene tag pill
         tag_text = sc.get("tag", "UPDATE")
