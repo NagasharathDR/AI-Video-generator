@@ -26,6 +26,23 @@ ALLOWED_VISUALS = (
     "interactive_poll",
     "question_cta",
 )
+ALLOWED_MEDIA_MODES = ("interactive", "studio_prop", "video_clip", "ai_generic", "openverse_cc0")
+ALLOWED_PROPS = (
+    "cricket_ipl.png",
+    "geo_globe.png",
+    "economy_chart.png",
+    "india_news.png",
+    "tech_cloud.png",
+    "breaking_alert.png",
+    "calendar_schedule.png",
+    "court_law.png",
+    "aviation_flight.png",
+    "science_space.png",
+    "parliament_govt.png",
+    "energy_oil.png",
+    "sports_trophy.png",
+    "rescue_emergency.png",
+)
 ALLOWED_MOODS = ("shock", "smirk", "laugh", "alert", "question", "neutral")
 ALLOWED_SFX = ("boing", "pop", "whoosh", "ding")
 
@@ -72,7 +89,10 @@ Return ONLY valid JSON matching this exact schema:
       "narration": "Natural conversational spoken sentence (14-20 words, sounds like a real human host).",
       "host": 0,
       "visual": "cricket_ipl | geo_globe | economy_chart | alert_plane | cloud_error | counter | india_hubs | check_takeoff | meme_pop | interactive_poll | question_cta",
-      "image_query": "2-3 word generic stock photo query (e.g. cricket stadium, earth space, stock market)",
+      "media_mode": "interactive | studio_prop | video_clip | ai_generic | openverse_cc0",
+      "prop": "cricket_ipl.png | geo_globe.png | economy_chart.png | india_news.png | tech_cloud.png | breaking_alert.png | calendar_schedule.png | court_law.png | aviation_flight.png | science_space.png | parliament_govt.png | energy_oil.png | sports_trophy.png | rescue_emergency.png",
+      "ai_image_prompt": "Generic symbolic visual prompt when media_mode is ai_generic (NO real people, NO faces, NO logos, NO text)",
+      "image_query": "2-3 word generic visual query ONLY when media_mode is openverse_cc0 (e.g. airport runway, rocket launch, cargo ship)",
       "mood": "shock | smirk | laugh | alert | question | neutral",
       "sfx": "boing | pop | whoosh | ding",
       "accent": "#FF453A",
@@ -81,9 +101,11 @@ Return ONLY valid JSON matching this exact schema:
       "stat_label": "OPTIONAL FOR counter VISUAL",
       "pop_lines": ["LINE 1", "LINE 2", "LINE 3"],
       "poll_options": [
-        {"key": "1", "label": "Story 1", "pct": 42},
-        {"key": "2", "label": "Story 2", "pct": 35},
-        {"key": "3", "label": "Story 3", "pct": 23}
+        {"key": "1", "label": "Story 1", "pct": 28},
+        {"key": "2", "label": "Story 2", "pct": 24},
+        {"key": "3", "label": "Story 3", "pct": 19},
+        {"key": "4", "label": "Story 4", "pct": 16},
+        {"key": "5", "label": "Story 5", "pct": 13}
       ]
     }
   ]
@@ -92,8 +114,15 @@ Return ONLY valid JSON matching this exact schema:
 Rules:
 - Keep the ENTIRE video in ONE consistent target language (never mix two languages inside the same video).
 - Write warm, natural, human-sounding spoken lines (no stiff robotic phrasing). Alternate "host": 0 and "host": 1 across stories in dual_host mode.
-- For a 3-story or 4-story digest: Scene 1 is a fast 1-sentence hook ("Three big stories breaking right now..."), Scenes 2..N cover each story with matching visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' ONLY for finance/markets/prices, 'counter' ONLY when highlighting a big number), and the final scene ends with an 'interactive_poll' asking viewers which story surprised them most!
-- Always set "image_query" to a specific 2-4 word visual matching THAT scene's exact topic (e.g., "cricket stadium night", "judge gavel court", "calendar schedule", "cargo ship trade", "ai server"). NEVER use an unrelated visual or stock chart for a sports/legal story.
+- For a 3-story to 8-story digest: Scene 1 is a fast 1-sentence hook ("Five big stories breaking right now..."), Scenes 2..N cover each story with matching visuals ('cricket_ipl' for cricket/IPL, 'geo_globe' for world/geopolitics, 'economy_chart' ONLY for finance/markets/prices, 'counter' ONLY when highlighting a big number), and the final scene MUST end with an 'interactive_poll' listing ALL covered stories (1 through N) in "poll_options", whose narration explicitly asks viewers to **comment their favorite story number (e.g. 1 to N) AND hit like & subscribe** (written in the single target language!), with headline/subtext reflecting Comment, Like & Subscribe.
+- Always set "media_mode" and "prop" for every scene:
+  - Set "media_mode": "interactive" whenever "visual" is "counter", "meme_pop", or "interactive_poll".
+  - Set "media_mode": "video_clip" for real-world topics with free Public Domain / CC0 motion footage (e.g., space/rockets, earth/climate, aviation/airports, parliament/cities, energy/solar) with a crisp 2-3 word "image_query" and backup "prop".
+  - Set "media_mode": "ai_generic" with a crisp symbolic "ai_image_prompt" when a custom generic object/environment visual fits the story well (e.g. "orbital weather satellite above curved blue earth", "electric high-speed passenger train on elevated viaduct", "container ship crossing sunlit ocean strait"). STRICTLY FORBIDDEN inside "ai_image_prompt": any real person, politician, cricketer, human face, brand logo, jersey crest, flag text, or words.
+  - Set "media_mode": "studio_prop" (with the closest "prop" filename) when one of the 14 bundled 3D studio props matches cleanly or when the headline centers on named individuals.
+  - Set "media_mode": "openverse_cc0" ONLY when a generic real-world CC0 photo makes sense, and always provide a backup "prop" in case no candidate passes Vision verification.
+- Never use the same "prop" filename twice in the same video—alternate across distinct 3D props, "openverse_cc0" photos, or "interactive" cards (`counter`, `meme_pop`) so every scene has a fresh visual.
+- Never use an unrelated visual or stock chart for a sports, court, aviation, space, or legal story.
 - For political or geopolitical disputes, attribute claims neutrally to the sides/outlets reported.
 - Include verified sources (>=2 distinct source domains) and at least one explicit 'fact_checks' entry per covered story.
 """
@@ -103,13 +132,6 @@ class LLMError(RuntimeError):
     """Raised when all configured LLM providers fail."""
 
 
-def _extract_json(text: str) -> dict:
-    cleaned = text.strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
-    if fence:
-        cleaned = fence.group(1)
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
 def _extract_json(text: str) -> dict:
     cleaned = text.strip()
     fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
@@ -332,9 +354,22 @@ def _sanitize_story(
             existing_claims.add(claim_txt.lower())
     ver["fact_checks"] = fact_checks
 
-    for idx, sc in enumerate(story.get("scenes", [])):
+    scenes = story.get("scenes", [])
+    story_scenes = [s for s in scenes[1:] if s.get("visual") != "interactive_poll"]
+    fallback_titles = [str(s.get("headline", "")).strip() for s in story_scenes if str(s.get("headline", "")).strip()]
+    if len(fallback_titles) < len(story.get("story_titles", [])):
+        fallback_titles = [str(t).strip() for t in story.get("story_titles", []) if str(t).strip()]
+
+    for idx, sc in enumerate(scenes):
         if sc.get("visual") not in ALLOWED_VISUALS:
             sc["visual"] = "economy_chart"
+        if sc.get("visual") in ("counter", "meme_pop", "interactive_poll"):
+            sc["media_mode"] = "interactive"
+        elif sc.get("media_mode") not in ALLOWED_MEDIA_MODES:
+            sc["media_mode"] = "studio_prop"
+        if sc.get("prop") not in ALLOWED_PROPS:
+            sc["prop"] = ""
+        sc["ai_image_prompt"] = str(sc.get("ai_image_prompt", "")).strip()
         if sc.get("mood") not in ALLOWED_MOODS:
             sc["mood"] = "neutral"
         if sc.get("sfx") not in ALLOWED_SFX:
@@ -342,6 +377,37 @@ def _sanitize_story(
         if not str(sc.get("accent", "")).startswith("#"):
             sc["accent"] = "#00D4FF"
         sc.setdefault("host", idx % 2)
+        if sc.get("visual") == "interactive_poll":
+            raw_opts = sc.get("poll_options") if isinstance(sc.get("poll_options"), list) else []
+            clean_opts: List[dict] = []
+            for o in raw_opts:
+                if isinstance(o, dict) and str(o.get("label", "")).strip():
+                    lbl = " ".join(str(o["label"]).split())
+                    if len(lbl) > 38:
+                        lbl = lbl[:37].rsplit(" ", 1)[0] or lbl[:37]
+                    try:
+                        pct_val = max(5, int(o.get("pct", 20)))
+                    except Exception:
+                        pct_val = 20
+                    clean_opts.append({"label": lbl, "pct": pct_val})
+            target_n = min(10, len(fallback_titles)) if len(fallback_titles) >= 2 else len(clean_opts)
+            if target_n > len(clean_opts):
+                for fi in range(len(clean_opts), target_n):
+                    words = fallback_titles[fi].replace("\n", " ").split()
+                    short_lbl = " ".join(words[:3]).strip(" -–:|,.")
+                    if len(short_lbl) > 38:
+                        short_lbl = short_lbl[:37].rsplit(" ", 1)[0] or short_lbl[:37]
+                    clean_opts.append({"label": short_lbl or f"Story {fi + 1}", "pct": max(8, 28 - fi * 3)})
+            if clean_opts:
+                total_pct = sum(o["pct"] for o in clean_opts) or 100
+                norm_pcts = [max(4, round(o["pct"] * 100 / total_pct)) for o in clean_opts]
+                diff = 100 - sum(norm_pcts)
+                if norm_pcts:
+                    norm_pcts[0] = max(4, norm_pcts[0] + diff)
+                sc["poll_options"] = [
+                    {"key": str(i + 1), "label": o["label"], "pct": norm_pcts[i]}
+                    for i, o in enumerate(clean_opts)
+                ]
     return story
 
 
@@ -359,13 +425,23 @@ def detect_language_from_text(text: str) -> str | None:
     return None
 
 
-def select_diverse_pool(candidates_payload: dict, skip_titles: List[str] | None = None, category_hint: str | None = None, limit: int = 12) -> List[dict]:
-    """Return a category-diverse list of non-repeating corroborated stories."""
+def select_diverse_pool(
+    candidates_payload: dict,
+    skip_titles: List[str] | None = None,
+    category_hint: str | None = None,
+    limit: int = 12,
+    preferred_topics: List[str] | None = None,
+) -> List[dict]:
+    """Return a category-diverse list of non-repeating corroborated stories honoring configured topics."""
     stories = candidates_payload.get("corroborated_stories", [])
     skip_set = {t.lower().strip() for t in (skip_titles or [])}
     filtered = [s for s in stories if s["headline"].lower().strip() not in skip_set]
     if category_hint:
-        cat_matches = [s for s in filtered if category_hint.lower() in s.get("category", "").lower()]
+        cat_matches = [
+            s for s in filtered
+            if category_hint.lower() in s.get("category", "").lower()
+            or category_hint.lower() in s.get("headline", "").lower()
+        ]
         if cat_matches:
             filtered = cat_matches
     if not filtered:
@@ -375,19 +451,51 @@ def select_diverse_pool(candidates_payload: dict, skip_titles: List[str] | None 
 
     pool: List[dict] = []
     seen_hl = set()
-    for cat in ("India", "Tech/Business", "Geopolitics", "Cricket/IPL"):
-        for it in [s for s in filtered if s.get("category") == cat][:3]:
+    # Collect ALL corroborated stories matching user-configured topics first
+    topics_list = preferred_topics or candidates_payload.get("configured_topics") or []
+    topic_matched: List[dict] = []
+    for it in filtered:
+        hl = it["headline"]
+        low_hl = hl.lower()
+        primary_summary = str((it.get("sources") or [{}])[0].get("summary", "")).lower()
+        matched_list = [m.lower() for m in it.get("matched_topics", [])]
+        is_match = False
+        for topic in topics_list:
+            t_low = str(topic).lower().strip()
+            if not t_low:
+                continue
+            toks = [tok for tok in t_low.split() if len(tok) >= 2]
+            if t_low in matched_list or (toks and (all(tok in low_hl for tok in toks) or all(tok in primary_summary for tok in toks))):
+                is_match = True
+                break
+        if is_match and hl not in seen_hl:
+            topic_matched.append(it)
+            seen_hl.add(hl)
+
+    topic_matched.sort(key=lambda s: s["weight_score"], reverse=True)
+    # If user picked focused topics (<= 3) and we have >= 5 topic matches, show ONLY topic-relevant stories
+    if len(topics_list) <= 3 and len(topic_matched) >= 5:
+        return topic_matched[:limit]
+
+    pool.extend(topic_matched[:limit])
+    if len(pool) >= limit:
+        return pool[:limit]
+
+    # Otherwise pad remaining slots with diverse high-weight corroborated news AFTER topic matches
+    rest: List[dict] = []
+    for cat in ("India", "Tech/Business", "Sports", "Geopolitics", "Cricket/IPL", "Custom Topic"):
+        for it in [s for s in filtered if s.get("category") == cat][:2]:
             if it["headline"] not in seen_hl:
-                pool.append(it)
+                rest.append(it)
                 seen_hl.add(it["headline"])
     for it in filtered:
-        if len(pool) >= limit:
+        if len(pool) + len(rest) >= limit:
             break
         if it["headline"] not in seen_hl:
-            pool.append(it)
+            rest.append(it)
             seen_hl.add(it["headline"])
-    pool.sort(key=lambda s: s["weight_score"], reverse=True)
-    return pool[:limit]
+    rest.sort(key=lambda s: s["weight_score"], reverse=True)
+    return (pool + rest)[:limit]
 
 
 def pick_and_write_story(
@@ -408,7 +516,7 @@ def pick_and_write_story(
         count = len(selected_candidates)
         selection_rule = (
             f"Cover EVERY SINGLE ONE of these {count} user-selected stories in order "
-            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene, keeping total video ~55-65s)."
+            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene listing ALL {count} covered stories in poll_options with keys 1..{count} and asking viewers to comment their pick (1 to {count}) and like & subscribe, keeping total video ~55-65s)."
         )
     else:
         top_pool = select_diverse_pool(candidates_payload, skip_titles=skip_titles, category_hint=category_hint, limit=12)
@@ -417,7 +525,7 @@ def pick_and_write_story(
         count = max(1, min(8, story_count))
         selection_rule = (
             f"Select the TOP {count} distinct, highest-weight, non-repeating stories from this verified pool "
-            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene)."
+            f"(1 short hook scene + {count} crisp story scenes of 12-16 words each + 1 closing interactive poll scene listing ALL {count} covered stories in poll_options with keys 1..{count} and asking viewers to comment their pick (1 to {count}) and like & subscribe)."
         )
 
     today_label = datetime.now().strftime("%b %d, %Y").upper()
@@ -476,7 +584,9 @@ def revise_story(
         f"{json.dumps(recheck, indent=2, ensure_ascii=False)}\n\n"
         f"Available verified news candidates (use if user asked for next/different news, more stories, or category):\n"
         f"{json.dumps(top_pool, indent=2, ensure_ascii=False)}\n\n"
-        f"Apply the user's instruction faithfully. Keep the ENTIRE video in {lang_desc} with zero language mixing, and return the complete updated story JSON."
+        f"Apply the user's instruction faithfully. Keep the ENTIRE video in {lang_desc} with zero language mixing "
+        f"(translate narration, headline, subtext, tag, story_titles, and ALL interactive_poll poll_options 1..N into {lang_desc}), "
+        f"and return the complete updated story JSON."
     )
     revised, provider = call_free_llm_json(prompt)
     # Preserve existing verified fact_checks/sources during style or language rewrites
@@ -492,7 +602,7 @@ def revise_story(
         _sanitize_story(
             revised,
             handle=handle,
-            chosen_candidates=top_pool[:3],
+            chosen_candidates=top_pool[:8],
             language=target_lang,
             voice_mode=voice_mode,
         ),

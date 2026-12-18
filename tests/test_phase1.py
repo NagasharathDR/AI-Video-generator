@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import io
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -19,11 +23,23 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from PIL import Image
+
 import llm_brain  # noqa: E402
 from ass_captions import build_ass_file  # noqa: E402
-from audio_engine import SAMPLE_RATE, SceneAudio, WordTiming, resolve_scene_voice  # noqa: E402
+from audio_engine import SAMPLE_RATE, SceneAudio, WordTiming, _synthesize_scene, resolve_scene_voice  # noqa: E402
+from fetch_news import load_configured_topics, parse_topics_text  # noqa: E402
 from history_store import HistoryStore  # noqa: E402
-from media_fetcher import resolve_scene_image  # noqa: E402
+from media_fetcher import (  # noqa: E402
+    _build_safe_ai_prompt,
+    is_video_asset,
+    pick_best_image_with_vision,
+    resolve_scene_image,
+    resolve_unique_scene_image,
+)
+from publishers.manager import publish_all  # noqa: E402
+from publishers.meta_publisher import publish_facebook_reel, publish_instagram_reel  # noqa: E402
+from publishers.youtube_publisher import publish_youtube_short  # noqa: E402
 from renderer import render_video  # noqa: E402
 from telegram_bot import BotController  # noqa: E402
 from verify_story import VerificationError, verify_story  # noqa: E402
@@ -214,6 +230,155 @@ class V2PipelineTests(unittest.TestCase):
                 cnt_path, _ = resolve_scene_image({"visual": "counter", "headline": "28 CRORE BID"}, tmp_path)
                 self.assertIsNone(cnt_path)
 
+    def test_v4_llm_media_mode_and_vision_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 1) media_mode="studio_prop" skips external stock calls completely and loads exact LLM prop
+            with patch("media_fetcher._fetch_openverse_cc0") as mock_ov:
+                img_path, credit = resolve_scene_image(
+                    {
+                        "visual": "alert_plane",
+                        "media_mode": "studio_prop",
+                        "prop": "aviation_flight.png",
+                        "headline": "DGCA NEW FLIGHT RULES",
+                    },
+                    tmp_path,
+                )
+                mock_ov.assert_not_called()
+                self.assertIsNotNone(img_path)
+                self.assertEqual(img_path.name, "aviation_flight.png")
+                self.assertEqual(credit, "")
+
+            # 2) Vision gate selects Gemini-approved index (2) cleanly and rejects mismatches (-1)
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 64), (10, 80, 160)).save(buf, format="JPEG")
+            fake_jpeg = buf.getvalue()
+            cands = [
+                {"thumb_url": "https://ex/0.jpg", "full_url": "https://ex/0f.jpg", "title": "Bad 0", "license": "cc0"},
+                {"thumb_url": "https://ex/1.jpg", "full_url": "https://ex/1f.jpg", "title": "Bad 1", "license": "cc0"},
+                {"thumb_url": "https://ex/2.jpg", "full_url": "https://ex/2f.jpg", "title": "Match 2", "license": "cc0"},
+            ]
+            with (
+                patch("media_fetcher._download_thumb_jpeg", return_value=fake_jpeg),
+                patch("media_fetcher._call_gemini_vision_pick", return_value=2),
+            ):
+                picked = pick_best_image_with_vision({"headline": "ROCKET LAUNCH"}, cands)
+                self.assertIsNotNone(picked)
+                self.assertEqual(picked["title"], "Match 2")
+
+            with (
+                patch("media_fetcher._download_thumb_jpeg", return_value=fake_jpeg),
+                patch("media_fetcher._call_gemini_vision_pick", return_value=-1),
+            ):
+                rejected = pick_best_image_with_vision({"headline": "ROCKET LAUNCH"}, cands)
+                self.assertIsNone(rejected)
+
+            # 3) _sanitize_story normalizes interactive visuals & preserves explicit studio_prop + prop
+            st = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            st["scenes"][0]["media_mode"] = "studio_prop"
+            st["scenes"][0]["prop"] = "cricket_ipl.png"
+            st["scenes"][1]["visual"] = "counter"
+            st["scenes"][1]["media_mode"] = "openverse_cc0"
+            san = llm_brain._sanitize_story(st, handle="@testbrand")
+            self.assertEqual(san["scenes"][0]["media_mode"], "studio_prop")
+            self.assertEqual(san["scenes"][0]["prop"], "cricket_ipl.png")
+            self.assertEqual(san["scenes"][1]["media_mode"], "interactive")
+
+    def test_v4_generic_ai_images_and_multi_llm_vision_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 1) Prompt sanitizer strips person/brand terms & enforces anti-face/anti-logo constraints
+            safe_p = _build_safe_ai_prompt(
+                {
+                    "tag": "CRICKET",
+                    "headline": "STADIUM UPDATE",
+                    "ai_image_prompt": "Virat Kohli portrait with BCCI logo at cricket stadium night",
+                }
+            )
+            low_p = safe_p.lower()
+            self.assertNotIn("kohli", low_p)
+            self.assertNotIn("bcci", low_p)
+            self.assertIn("cricket stadium night", low_p)
+            self.assertIn("no people, no human faces, no logos, no text", low_p)
+
+            # 2) Multi-LLM Vision fallback: Gemini None (429/outage) -> OpenRouter Vision picks index 1
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 64), (20, 40, 90)).save(buf, format="JPEG")
+            fake_jpeg = buf.getvalue()
+            cands = [
+                {"thumb_url": "https://ex/0.jpg", "full_url": "https://ex/0f.jpg", "title": "Off-topic", "license": "cc0"},
+                {"thumb_url": "https://ex/1.jpg", "full_url": "https://ex/1f.jpg", "title": "Rocket Orbit", "license": "cc0"},
+            ]
+            with (
+                patch("media_fetcher._download_thumb_jpeg", return_value=fake_jpeg),
+                patch("media_fetcher._call_gemini_vision_pick", return_value=None),
+                patch("media_fetcher._call_openrouter_vision_pick", return_value=1),
+            ):
+                picked = pick_best_image_with_vision({"headline": "ISRO SATELLITE"}, cands)
+                self.assertIsNotNone(picked)
+                self.assertEqual(picked["title"], "Rocket Orbit")
+
+            # 3) ai_generic chain: Pollinations fail -> Cloudflare FLUX -> Vision approve -> "Visual: AI Studio"
+            def fake_cf(_prompt: str, dest: Path) -> Path:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (512, 512), (18, 34, 68)).save(dest, format="JPEG")
+                return dest
+
+            with (
+                patch("media_fetcher._generate_pollinations_image", return_value=None),
+                patch("media_fetcher._generate_cloudflare_flux_image", side_effect=fake_cf),
+                patch("media_fetcher._call_vision_pick", return_value=0),
+            ):
+                ai_path, label = resolve_scene_image(
+                    {
+                        "visual": "geo_globe",
+                        "media_mode": "ai_generic",
+                        "prop": "science_space.png",
+                        "headline": "NEW ORBITAL SATELLITE",
+                        "ai_image_prompt": "orbital weather satellite above blue earth",
+                    },
+                    tmp_path / "run_ok",
+                )
+                self.assertIsNotNone(ai_path)
+                self.assertTrue(ai_path.name.startswith("ai_gen_"))
+                self.assertEqual(label, "Visual: AI Studio")
+
+            # 4) Vision rejecting AI image (-1) drops it and falls back cleanly to matched 3D studio prop
+            with (
+                patch("media_fetcher._generate_pollinations_image", side_effect=fake_cf),
+                patch("media_fetcher._call_vision_pick", return_value=-1),
+            ):
+                prop_path, label2 = resolve_scene_image(
+                    {
+                        "visual": "geo_globe",
+                        "media_mode": "ai_generic",
+                        "prop": "science_space.png",
+                        "headline": "ORBITAL LAUNCH DELAYED",
+                        "ai_image_prompt": "rocket launch pad evening sky",
+                    },
+                    tmp_path / "run_rej",
+                )
+                self.assertIsNotNone(prop_path)
+                self.assertEqual(prop_path.name, "science_space.png")
+                self.assertEqual(label2, "")
+
+    def test_tts_timeout_falls_back_cleanly(self) -> None:
+        async def stalled_stream(*_args, **_kwargs):
+            await asyncio.sleep(5.0)
+            return b"", []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "scene_00.mp3"
+            with (
+                patch("audio_engine._stream_edge_tts", side_effect=stalled_stream),
+                patch("audio_engine._sapi_fallback_wav", return_value=[WordTiming("hi", 0.0, 0.2)]) as mock_sapi,
+            ):
+                words = asyncio.run(
+                    _synthesize_scene("Hello world", "en-IN-NeerjaNeural", "+5%", out_file, attempt_timeout=0.05)
+                )
+                mock_sapi.assert_called_once()
+                self.assertEqual(len(words), 1)
+
     def test_free_llm_fallback_and_language_switch(self) -> None:
         def fail_one(_prompt: str) -> str:
             raise RuntimeError("rate limit 429")
@@ -311,7 +476,9 @@ class V2PipelineTests(unittest.TestCase):
                 video_path.write_bytes(b"fake-mp4")
                 return ["TITLE: " + st["title"]]
 
+            state_path = tmp_path / "bot_state.json"
             with (
+                patch("telegram_bot.STATE_PATH", state_path),
                 patch("telegram_bot.STORY_PATH", story_path),
                 patch("telegram_bot.VIDEO_PATH", video_path),
                 patch("telegram_bot.HISTORY_PATH", history_path),
@@ -321,18 +488,25 @@ class V2PipelineTests(unittest.TestCase):
                 patch("telegram_bot.revise_story", return_value=(five_digest, "Groq Free")),
                 patch("telegram_bot.render_verified_story", side_effect=fake_render),
             ):
-                # 1) /new opens multi-select checklist without rendering yet
+                # 1) /new opens Step 1 topic picker first (no video yet)
                 bot.handle_chat_command("/new")
+                self.assertEqual(bot.input_stage, "topics")
+                self.assertGreaterEqual(len(bot.topic_choices), 5)
+                self.assertFalse(video_path.exists())
+
+                # 2) Comma-separated topic numbers (e.g. '1, 3, 5') advance to Step 2 news list
+                bot.handle_chat_command("1, 3, 5")
+                self.assertEqual(bot.input_stage, "news")
                 self.assertEqual(len(bot.pending_pool), 7)
                 self.assertFalse(video_path.exists())
 
-                # 2) Selecting fewer than 5 stories blocks generation and asks for more
-                bot.handle_chat_command("1 2 3")
+                # 3) Selecting fewer than 5 stories blocks generation and asks for 5 comma-separated numbers
+                bot.handle_chat_command("1, 2, 3")
                 self.assertFalse(video_path.exists())
-                self.assertTrue(any("Pick at least 2 more" in n for n in notes))
+                self.assertTrue(any("You picked 3/5 stories" in n for n in notes))
 
-                # 3) Selecting 5 stories triggers generation using those exact 5 items
-                bot.handle_chat_command("1 3 5 6 7")
+                # 4) Selecting 5 comma-separated stories triggers generation using those exact 5 items
+                bot.handle_chat_command("1, 3, 5, 6, 7")
                 self.assertTrue(video_path.exists())
                 self.assertEqual([c["headline"] for c in captured_selected[0]], five_digest["story_titles"])
 
@@ -347,6 +521,367 @@ class V2PipelineTests(unittest.TestCase):
 
             hist = HistoryStore(history_path)
             self.assertEqual(len(hist.entries), 5)
+
+    def test_custom_topics_timeout_fallback_and_unique_visuals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            state_path = tmp_path / "bot_state.json"
+            story_path = tmp_path / "story.json"
+            video_path = tmp_path / "reel.mp4"
+            history_path = tmp_path / "history.json"
+            cand_path = tmp_path / "candidates.json"
+
+            # 1) Unique visuals per video: two cricket scenes must NOT return the same file twice
+            used_paths: set[str] = set()
+            sc1 = {"visual": "cricket_ipl", "media_mode": "studio_prop", "prop": "cricket_ipl.png", "headline": "IPL AUCTION RECORD"}
+            sc2 = {"visual": "cricket_ipl", "media_mode": "studio_prop", "prop": "cricket_ipl.png", "headline": "LIVINGSTONE RETIRES"}
+            with patch("media_fetcher._fetch_openverse_cc0", return_value=None):
+                p1, _ = resolve_unique_scene_image(sc1, tmp_path, used_paths)
+                p2, _ = resolve_unique_scene_image(sc2, tmp_path, used_paths)
+                self.assertIsNotNone(p1)
+                self.assertEqual(p1.name, "cricket_ipl.png")
+                self.assertTrue(p2 is None or p2.resolve() != p1.resolve())
+
+            # 2) Topic parsing & /topics command persistence + 30-min auto-default timer callback
+            self.assertEqual(parse_topics_text("gold, share market, ipl, olympics"), ["gold", "share market", "ipl", "olympics"])
+
+            six_cands = {
+                "corroborated_count": 6,
+                "corroborated_stories": [
+                    {
+                        "headline": f"Gold & Market Story {i}",
+                        "category": "Tech/Business",
+                        "matched_topics": ["gold", "share market"],
+                        "source_count": 2,
+                        "min_age_hours": 1.0,
+                        "weight_score": 95.0 - i,
+                        "sources": [
+                            {"source": "ET Markets", "title": f"M{i}", "link": f"https://economictimes.indiatimes.com/{i}"},
+                            {"source": "LiveMint", "title": f"L{i}", "link": f"https://livemint.com/{i}"},
+                        ],
+                    }
+                    for i in range(1, 7)
+                ],
+            }
+            five_digest = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            five_digest["story_titles"] = [f"Gold & Market Story {i}" for i in range(1, 6)]
+            five_digest["verification"]["fact_checks"] = [
+                {"claim": f"Fact {i}", "confirmed_by": "ET Markets & LiveMint"} for i in range(1, 6)
+            ]
+
+            notes: list[str] = []
+            with (
+                patch("telegram_bot.STATE_PATH", state_path),
+                patch("telegram_bot.STORY_PATH", story_path),
+                patch("telegram_bot.VIDEO_PATH", video_path),
+                patch("telegram_bot.HISTORY_PATH", history_path),
+                patch("telegram_bot.CANDIDATES_PATH", cand_path),
+                patch("telegram_bot.fetch_verified_candidates", return_value=six_cands),
+                patch("telegram_bot.pick_and_write_story", return_value=(five_digest, "Gemini Free")),
+                patch("telegram_bot.render_verified_story", side_effect=lambda st, progress_cb=None: (video_path.write_bytes(b"mp4"), ["OK"])[1]),
+            ):
+                bot = BotController(tg=None, chat_id="")
+                bot._notify = lambda text, reply_markup=None: notes.append(text)  # type: ignore[method-assign]
+                bot.handle_chat_command("/topics gold, share market, ipl, olympics")
+                self.assertEqual(load_configured_topics(state_path), ["gold", "share market", "ipl", "olympics"])
+                self.assertEqual(len(bot.pending_pool), 6)
+                self.assertFalse(video_path.exists())
+
+                # Simulate 30-min selection timeout firing without manual user pick
+                token = bot._menu_token
+                bot._auto_generate_from_pending(token)
+                self.assertTrue(video_path.exists())
+                self.assertTrue(any("auto-picking top 5 stories" in n for n in notes))
+
+    def test_phase2_publishers_youtube_instagram_facebook(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mp4 = tmp_path / "reel.mp4"
+            mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+            tok_file = tmp_path / "youtube_token.json"
+            tok_file.write_text(
+                json.dumps({"client_id": "cid", "client_secret": "csec", "refresh_token": "rtok"}),
+                encoding="utf-8",
+            )
+
+            class _FakeResp:
+                def __init__(self, body: dict, headers: dict | None = None) -> None:
+                    self._body = json.dumps(body).encode("utf-8")
+                    self.headers = headers or {}
+
+                def read(self) -> bytes:
+                    return self._body
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+            # 1) YouTube Shorts OAuth refresh + resumable init + PUT upload
+            def fake_yt_urlopen(req, timeout=20):
+                url = req.full_url if hasattr(req, "full_url") else str(req)
+                if "oauth2.googleapis.com" in url:
+                    return _FakeResp({"access_token": "yt_acc_123"})
+                if "upload/youtube/v3/videos" in url:
+                    return _FakeResp({}, headers={"Location": "https://upload.yt.example/session1"})
+                if "upload.yt.example" in url:
+                    return _FakeResp({"id": "ytShort99", "status": {"privacyStatus": "public"}})
+                raise AssertionError(f"Unexpected YT URL: {url}")
+
+            with patch("urllib.request.urlopen", side_effect=fake_yt_urlopen):
+                yt_res = publish_youtube_short(mp4, SAMPLE_DIGEST_STORY, token_path=tok_file)
+                self.assertEqual(yt_res, "PUBLISHED (https://youtube.com/shorts/ytShort99 | privacy=public)")
+
+            # 2) Instagram Reels resumable flow
+            with (
+                patch(
+                    "publishers.meta_publisher._post_form",
+                    side_effect=[
+                        {"id": "cont_1", "uri": "https://rupload.facebook.com/ig/1"},
+                        {"id": "ig_pub_1"},
+                    ],
+                ),
+                patch("publishers.meta_publisher._upload_binary_rupload", return_value={"success": True}),
+                patch("publishers.meta_publisher._get_json", return_value={"status_code": "FINISHED"}),
+            ):
+                ig_res = publish_instagram_reel(mp4, "Test caption", "17841400", "tok", poll_interval=0.0)
+                self.assertEqual(ig_res, "PUBLISHED (ig_media_id=ig_pub_1)")
+
+            # 2b) Instagram Reels survives rupload HTTP 400 ProcessingFailedError timeout when container finishes async
+            with (
+                patch(
+                    "publishers.meta_publisher._post_form",
+                    side_effect=[
+                        {"id": "cont_2", "uri": "https://rupload.facebook.com/ig/2"},
+                        {"id": "ig_pub_2"},
+                    ],
+                ),
+                patch(
+                    "publishers.meta_publisher._upload_binary_rupload",
+                    side_effect=RuntimeError('Meta rupload binary failed HTTP 400: {"debug_info":{"type":"ProcessingFailedError"}}'),
+                ),
+                patch(
+                    "publishers.meta_publisher._get_json",
+                    side_effect=[{"status_code": "IN_PROGRESS"}, {"status_code": "FINISHED"}],
+                ),
+            ):
+                ig_res2 = publish_instagram_reel(mp4, "Test caption", "17841400", "tok", poll_interval=0.0)
+                self.assertEqual(ig_res2, "PUBLISHED (ig_media_id=ig_pub_2)")
+
+            # 2c) _upload_binary_rupload sends sequential offset chunks cleanly
+            from publishers.meta_publisher import _upload_binary_rupload
+
+            offsets: List[str] = []
+
+            def fake_chunk_open(req, timeout=120):
+                offsets.append(req.headers.get("Offset") or req.headers.get("offset"))
+                if len(offsets) == 1:
+                    return _FakeResp({"debug_info": {"retriable": True, "type": "PartialRequestError"}})
+                return _FakeResp({"success": True})
+
+            with patch("urllib.request.urlopen", side_effect=fake_chunk_open):
+                chunk_res = _upload_binary_rupload("https://rupload.facebook.com/ig/3", b"x" * 10, "tok", chunk_size=6)
+                self.assertEqual(offsets, ["0", "6"])
+                self.assertTrue(chunk_res["success"])
+
+            # 3) Facebook Page Reels resumable flow
+            with (
+                patch("publishers.meta_publisher._resolve_fb_page_token", return_value="page_tok"),
+                patch(
+                    "publishers.meta_publisher._post_form",
+                    side_effect=[
+                        {"video_id": "fb_vid_1", "upload_url": "https://rupload.facebook.com/fb/1"},
+                        {"success": True},
+                    ],
+                ),
+                patch("publishers.meta_publisher._upload_binary_rupload", return_value={"success": True}),
+            ):
+                fb_res = publish_facebook_reel(mp4, "Test caption", "998877", "user_tok")
+                self.assertEqual(fb_res, "PUBLISHED (fb_video_id=fb_vid_1)")
+
+            # 4) Manager isolates failures cleanly (IG error must not stop FB/YT)
+            with (
+                patch.dict(os.environ, {"META_ACCESS_TOKEN": "tok", "IG_USER_ID": "11", "FB_PAGE_ID": "22"}),
+                patch("publishers.manager.publish_instagram_reel", side_effect=RuntimeError("token expired")),
+                patch("publishers.manager.publish_facebook_reel", return_value="PUBLISHED (fb_video_id=fb_vid_1)"),
+                patch("publishers.manager.publish_youtube_short", return_value="PUBLISHED (https://youtube.com/shorts/ytShort99 | privacy=public)"),
+            ):
+                all_res = publish_all(mp4, SAMPLE_DIGEST_STORY)
+                self.assertTrue(all_res["instagram"].startswith("FAILED"))
+                self.assertTrue(all_res["facebook"].startswith("PUBLISHED"))
+                self.assertTrue(all_res["youtube"].startswith("PUBLISHED"))
+
+    def test_option_a_video_clips_and_kinetic_motion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_vid = tmp_path / "nasa_demo.mp4"
+            fake_vid.write_bytes(b"\x00" * 12000)
+            self.assertTrue(is_video_asset(fake_vid))
+            self.assertFalse(is_video_asset(Path("assets/props/cricket_ipl.png")))
+
+            # Verify media_mode="video_clip" prioritizes public-domain video clip before fallback props
+            with patch("media_fetcher._fetch_public_video_clip", return_value=(fake_vid, "Video: NASA")):
+                p, c = resolve_scene_image(
+                    {"visual": "geo_globe", "media_mode": "video_clip", "prop": "science_space.png", "headline": "ISRO SATELLITE"},
+                    tmp_path,
+                )
+                self.assertEqual(p, fake_vid)
+                self.assertEqual(c, "Video: NASA")
+
+            # Verify kinetic renderer works cleanly with decoded B-roll frames list
+            wav_path = tmp_path / "a.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE)
+                wf.writeframes(np.zeros(SAMPLE_RATE, dtype=np.int16).tobytes())
+            broll_frames = [Image.new("RGB", (800, 380), (10 + i * 20, 60, 140)) for i in range(4)]
+            st = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            st["scenes"] = st["scenes"][:2]
+            sas = [SceneAudio(0, 0.0, 0.5, [WordTiming("one", 0.05, 0.3)]), SceneAudio(1, 0.5, 0.5, [WordTiming("two", 0.55, 0.8)])]
+            out_mp4 = tmp_path / "kinetic.mp4"
+            with (
+                patch("renderer.resolve_scene_image", return_value=(fake_vid, "Video: NASA")),
+                patch("renderer._load_video_clip_frames", return_value=broll_frames),
+            ):
+                render_video(st, sas, 1.0, wav_path, out_mp4, voice_env=[0.6] * 35)
+            self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 10_000)
+
+    def test_poll_includes_all_stories_and_renders_5_plus(self) -> None:
+        from llm_brain import _sanitize_story
+        from renderer import _draw_visual, _load_font
+        from PIL import ImageDraw
+
+        # Simulate a 5-story digest where LLM mistakenly output only 3 poll_options
+        raw_story = {
+            "title": "Top 5 Today",
+            "story_titles": [
+                "Gold Drops 3%",
+                "India AI Boom",
+                "UK Trade Talks",
+                "IPL Auction Fever",
+                "ISRO Launch Set",
+            ],
+            "scenes": [
+                {"tag": "HOOK", "headline": "5 BIG UPDATES", "narration": "Five stories.", "visual": "question_cta"},
+                {"tag": "MARKETS", "headline": "GOLD FALLS 3%", "narration": "Gold dipped.", "visual": "economy_chart"},
+                {"tag": "TECH", "headline": "INDIA AI BOOM", "narration": "AI grew.", "visual": "cloud_error"},
+                {"tag": "WORLD", "headline": "UK TRADE DEALS", "narration": "Talks open.", "visual": "geo_globe"},
+                {"tag": "IPL", "headline": "AUCTION RECORDS", "narration": "IPL teams bid.", "visual": "cricket_ipl"},
+                {"tag": "SPACE", "headline": "ISRO ROCKET SET", "narration": "Rocket ready.", "visual": "india_hubs"},
+                {
+                    "tag": "POLL",
+                    "headline": "COMMENT YOUR PICK!",
+                    "subtext": "Like & Subscribe",
+                    "narration": "Comment 1 to 5 and hit like and subscribe.",
+                    "visual": "interactive_poll",
+                    "poll_options": [
+                        {"key": "1", "label": "Gold Fall", "pct": 40},
+                        {"key": "2", "label": "AI Boom", "pct": 35},
+                        {"key": "3", "label": "Trade Deals", "pct": 25},
+                    ],
+                },
+            ],
+        }
+        cleaned = _sanitize_story(raw_story, handle="@test")
+        poll_scene = cleaned["scenes"][-1]
+        self.assertEqual(len(poll_scene["poll_options"]), 5)
+        self.assertEqual([o["key"] for o in poll_scene["poll_options"]], ["1", "2", "3", "4", "5"])
+        self.assertEqual(sum(o["pct"] for o in poll_scene["poll_options"]), 100)
+
+        # Smoke-draw both 5-option (1-col) and 7-option (2-col) interactive_poll layouts
+        fonts = {
+            "poll": _load_font("segoeuib.ttf", 29),
+            "small_bold": _load_font("segoeuib.ttf", 24),
+            "stat": _load_font("segoeuib.ttf", 90),
+            "badge": _load_font("segoeuib.ttf", 34),
+        }
+        for count in (5, 7):
+            img = Image.new("RGBA", (1080, 900), (12, 18, 34, 255))
+            draw = ImageDraw.Draw(img)
+            opts = [{"key": str(i + 1), "label": f"News Story {i + 1}", "pct": 14} for i in range(count)]
+            _draw_visual(draw, "interactive_poll", 540, 250, 2.2, 4.0, (255, 69, 58), {"poll_options": opts}, fonts)
+
+        # Verify Hindi (Indic) poll options emit PollOption ASS events and render cleanly
+        from ass_captions import build_ass_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            hi_story = {
+                "title": "आज की 5 खबरें",
+                "language": "hi",
+                "presenter": "fox",
+                "scenes": [
+                    {
+                        "tag": "आपकी राय",
+                        "headline": "कमेंट में बताएं!",
+                        "subtext": "लाइक और सब्सक्राइब करें",
+                        "narration": "अपनी पसंद कमेंट करें।",
+                        "visual": "interactive_poll",
+                        "media_mode": "interactive",
+                        "accent": "#FF453A",
+                        "poll_options": [
+                            {"key": "1", "label": "सोने के दाम गिरे", "pct": 28},
+                            {"key": "2", "label": "भारत AI प्रगति", "pct": 24},
+                            {"key": "3", "label": "ब्रिटेन व्यापार", "pct": 19},
+                            {"key": "4", "label": "आईपीएल नीलामी", "pct": 16},
+                            {"key": "5", "label": "इसरो मिशन", "pct": 13},
+                        ],
+                    }
+                ],
+            }
+            hi_ass = build_ass_file(
+                hi_story,
+                [SceneAudio(0, 0.0, 2.5, [WordTiming("कमेंट", 0.2, 0.6), WordTiming("करें", 0.7, 1.1)])],
+                tmp_path / "poll_hi.ass",
+                use_ass_headlines=True,
+                has_presenter=True,
+            )
+            ass_content = hi_ass.read_text(encoding="utf-8-sig")
+            self.assertIn("Style: PollOption,Nirmala UI", ass_content)
+            self.assertIn("सोने के दाम गिरे", ass_content)
+            self.assertIn("इसरो मिशन", ass_content)
+
+        # Verify multi-mobile comma-separated TELEGRAM_CHAT_ID broadcast
+        from telegram_bot import BotController, _parse_chat_ids
+
+        self.assertEqual(_parse_chat_ids("11111, 22222;11111"), ["11111", "22222"])
+        sent_to: List[str] = []
+
+        class _MultiTg:
+            def send_message(self, cid: str, _txt: str, reply_markup=None):
+                sent_to.append(cid)
+                return {"result": {"message_id": 1}}
+
+        mc = BotController(tg=_MultiTg(), chat_id="11111,22222")
+        mc._notify("test multi mobile")
+        self.assertEqual(sent_to, ["11111", "22222"])
+
+        # Verify single in-place ProgressTracker message & no duplicate background spam after upload
+        from telegram_bot import _ProgressTracker
+
+        edits: List[tuple] = []
+        sent_msgs: List[str] = []
+
+        class _EditTg:
+            def send_message(self, cid: str, txt: str, reply_markup=None):
+                sent_msgs.append(f"{cid}:{txt}")
+                return {"result": {"message_id": 99}}
+
+            def edit_message(self, cid: str, mid: int, txt: str):
+                edits.append((cid, mid, txt))
+
+            def send_chat_action(self, _cid: str, _act: str = "upload_video"):
+                return None
+
+        ec = BotController(tg=_EditTg(), chat_id="11111,22222")
+        with _ProgressTracker(ec, "1/4 Working...") as tr:
+            tr.begin_upload("4/4 Uploading...")
+            tr.finish("Done! Review your video below.")
+        # Initial 1 message per chat, no extra "Still working in background" sends, final edit has Done!
+        self.assertEqual(len(sent_msgs), 2)
+        self.assertTrue(any("Done! Review your video below." in e[2] for e in edits))
 
 
 if __name__ == "__main__":

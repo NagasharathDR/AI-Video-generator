@@ -18,10 +18,16 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from audio_engine import build_audio_track, normalize_language
-from fetch_news import fetch_topic_context, fetch_verified_candidates
+from fetch_news import (
+    DEFAULT_NEWS_TOPICS,
+    fetch_topic_context,
+    fetch_verified_candidates,
+    load_configured_topics,
+    parse_topics_text,
+)
 from history_store import HistoryStore
 from llm_brain import detect_language_from_text, pick_and_write_story, revise_story, select_diverse_pool
-from publishers.manager import publish_all
+from publishers.manager import get_connection_status, publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
 
@@ -69,11 +75,11 @@ class TelegramClient:
         payload: Dict[str, Any] = {"chat_id": chat_id, "text": text[:4000]}
         if reply_markup:
             payload["reply_markup"] = reply_markup
-        return self.call("sendMessage", payload)
+        return self.call("sendMessage", payload, timeout=15)
 
     def edit_message(self, chat_id: str, message_id: int, text: str) -> None:
         try:
-            self.call("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": text[:4000]})
+            self.call("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": text[:4000]}, timeout=8)
         except Exception:
             pass
 
@@ -82,13 +88,14 @@ class TelegramClient:
             self.call(
                 "editMessageReplyMarkup",
                 {"chat_id": chat_id, "message_id": message_id, "reply_markup": reply_markup},
+                timeout=8,
             )
         except Exception:
             pass
 
     def send_chat_action(self, chat_id: str, action: str = "upload_video") -> None:
         try:
-            self.call("sendChatAction", {"chat_id": chat_id, "action": action})
+            self.call("sendChatAction", {"chat_id": chat_id, "action": action}, timeout=8)
         except Exception:
             pass
 
@@ -181,7 +188,7 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
         story=story,
     )
     if progress_cb:
-        progress_cb("Rendering 1080x1920 video: 0%...")
+        progress_cb("Resolving scene visuals...")
 
     def _on_pct(pct: int) -> None:
         if progress_cb:
@@ -201,58 +208,112 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
 
 
 class _ProgressTracker:
-    """Context manager sending live edits every 15s and a chat ping every 55s."""
+    """Non-blocking progress tracker: pushes Telegram status edits on a background thread."""
 
     def __init__(self, controller: "BotController", initial_text: str) -> None:
         self.controller = controller
         self.stage = initial_text
         self.started_at = time.monotonic()
         self.msg_id: Optional[int] = None
+        self.msg_ids: Dict[str, Optional[int]] = {}
         self.stop_event = threading.Event()
+        self.wake_event = threading.Event()
+        self._dirty = False
         self.thread: Optional[threading.Thread] = None
 
     def __enter__(self) -> "_ProgressTracker":
         self.controller.current_stage = self.stage
         print(f"[BACKEND] {self.stage}", flush=True)
-        self.msg_id = self.controller._notify(f"[Backend] {self.stage}")
-        if self.controller.tg and self.controller.chat_id:
+        try:
+            self.msg_ids = self.controller._notify_all(f"[Backend] {self.stage}")
+            self.msg_id = next((m for m in self.msg_ids.values() if m is not None), None)
+        except Exception:
+            self.msg_ids = {}
+            self.msg_id = None
+        if self.controller.tg and self.controller.chat_ids:
             self.thread = threading.Thread(target=self._heartbeat_loop, daemon=True)
             self.thread.start()
         return self
 
     def __exit__(self, *_exc: Any) -> None:
+        self.stop_heartbeat()
+
+    def stop_heartbeat(self) -> None:
         self.stop_event.set()
+        self.wake_event.set()
         if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=1.0)
+            self.thread.join(timeout=2.0)
+
+    def _push_status_edit(self, text: str, action: Optional[str] = "upload_video") -> None:
+        if not (self.controller.tg and self.controller.chat_ids):
+            return
+        for cid in self.controller.chat_ids:
+            mid = self.msg_ids.get(cid)
+            if mid is not None and hasattr(self.controller.tg, "edit_message"):
+                self.controller.tg.edit_message(cid, mid, text)
+            if action and hasattr(self.controller.tg, "send_chat_action"):
+                self.controller.tg.send_chat_action(cid, action)
 
     def update(self, stage: str) -> None:
         self.stage = stage
         self.controller.current_stage = stage
+        self._dirty = True
+        print(f"[BACKEND] {stage}", flush=True)
+        self.wake_event.set()
+
+    def begin_upload(self, stage: str) -> None:
+        """Stop periodic timer pings before video upload so no stale status message fires after delivery."""
+        self.stage = stage
+        self.controller.current_stage = stage
+        self.stop_heartbeat()
         print(f"[BACKEND] {stage}", flush=True)
         elapsed = int(time.monotonic() - self.started_at)
-        if self.controller.tg and self.controller.chat_id:
-            if self.msg_id is not None:
-                self.controller.tg.edit_message(self.controller.chat_id, self.msg_id, f"[Backend] {stage} ({elapsed}s)")
-            self.controller.tg.send_chat_action(self.controller.chat_id, "upload_video")
+        self._push_status_edit(f"[Backend] {stage} ({elapsed}s)", action="upload_video")
+
+    def finish(self, stage: str = "Done! Review your video below.") -> None:
+        """Finalize the single progress message in place once delivery completes."""
+        self.stage = stage
+        self.controller.current_stage = stage
+        self.stop_heartbeat()
+        print(f"[BACKEND] {stage}", flush=True)
+        elapsed = int(time.monotonic() - self.started_at)
+        mins, secs = elapsed // 60, elapsed % 60
+        dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
+        self._push_status_edit(f"[Backend] {stage} ({dur_str})", action=None)
 
     def _heartbeat_loop(self) -> None:
-        next_chat_ping = 55
-        while not self.stop_event.wait(15.0):
-            elapsed = int(time.monotonic() - self.started_at)
-            if self.controller.tg and self.controller.chat_id:
-                if self.msg_id is not None:
-                    self.controller.tg.edit_message(
-                        self.controller.chat_id,
-                        self.msg_id,
-                        f"[Backend] Still working ({elapsed}s): {self.stage}",
-                    )
-                self.controller.tg.send_chat_action(self.controller.chat_id, "upload_video")
-                if elapsed >= next_chat_ping:
-                    mins = elapsed // 60
-                    secs = elapsed % 60
-                    dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
-                    self.controller._notify(f"Still working in background ({dur_str}): {self.stage}")
-                    next_chat_ping += 55
+        last_ui_push = 0.0
+        while not self.stop_event.is_set():
+            wait_sec = 15.0
+            if self._dirty:
+                since_push = time.monotonic() - last_ui_push
+                wait_sec = max(0.25, 2.5 - since_push) if since_push < 2.5 else 0.01
+            triggered = self.wake_event.wait(timeout=wait_sec)
+            self.wake_event.clear()
+            if self.stop_event.is_set():
+                break
+            now = time.monotonic()
+            elapsed = int(now - self.started_at)
+            mins, secs = elapsed // 60, elapsed % 60
+            dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
+            stage_snapshot = self.stage
+            is_dirty = self._dirty
+            if self.controller.tg and self.controller.chat_ids:
+                if is_dirty and (now - last_ui_push >= 2.5):
+                    self._dirty = False
+                    last_ui_push = now
+                    self._push_status_edit(f"[Backend] {stage_snapshot} ({dur_str})")
+                elif not triggered:
+                    self._push_status_edit(f"[Backend] Still working ({dur_str}): {stage_snapshot}")
+
+
+def _parse_chat_ids(raw_chat_id: str) -> List[str]:
+    out: List[str] = []
+    for part in str(raw_chat_id or "").replace(";", ",").split(","):
+        cid = part.strip()
+        if cid and cid not in out:
+            out.append(cid)
+    return out
 
 
 class BotController:
@@ -260,7 +321,8 @@ class BotController:
 
     def __init__(self, tg: Optional[TelegramClient], chat_id: str) -> None:
         self.tg = tg
-        self.chat_id = chat_id
+        self.chat_ids: List[str] = _parse_chat_ids(chat_id)
+        self.chat_id = self.chat_ids[0] if self.chat_ids else ""
         self.handle = os.getenv("REEL_HANDLE", "@dailyindiabrief")
         self.lock = threading.Lock()
         self.skipped_titles: List[str] = []
@@ -272,58 +334,206 @@ class BotController:
         self.pending_pool: List[dict] = []
         self.selected_indices: set[int] = set()
         self.pending_language: str = self.default_language
+        self.pending_category_hint: Optional[str] = None
         self.menu_msg_id: Optional[int] = None
+        self.custom_topics: List[str] = load_configured_topics(STATE_PATH)
+        self.topic_choices: List[str] = self._merged_topic_choices()
+        self.input_stage: str = ""  # "", "topics", or "news"
+        self.selection_timeout_sec = max(0, int(float(os.getenv("SELECTION_TIMEOUT_MINUTES", "30")) * 60))
+        self._menu_token: int = 0
+        self._menu_handled: bool = False
+        self._selection_timer: Optional[threading.Timer] = None
+
+    def _merged_topic_choices(self) -> List[str]:
+        out: List[str] = []
+        seen = set()
+        for t in list(self.custom_topics) + list(DEFAULT_NEWS_TOPICS):
+            clean = str(t).strip()
+            if clean and clean.lower() not in seen:
+                out.append(clean)
+                seen.add(clean.lower())
+        return out
+
+    def _cancel_selection_timer(self) -> None:
+        if self._selection_timer is not None:
+            self._selection_timer.cancel()
+            self._selection_timer = None
+
+    def _schedule_selection_timer(self, token: int) -> None:
+        self._cancel_selection_timer()
+        if self.selection_timeout_sec > 0:
+            timer = threading.Timer(self.selection_timeout_sec, self._on_selection_timeout, args=(token,))
+            timer.daemon = True
+            self._selection_timer = timer
+            timer.start()
+
+    def _on_selection_timeout(self, token: int) -> None:
+        if token != self._menu_token or self._menu_handled:
+            return
+        if not self.pending_pool and self.input_stage != "topics":
+            return
+        self.run_in_background(self._auto_generate_from_pending, token)
+
+    def _auto_generate_from_pending(self, token: int) -> None:
+        if token != self._menu_token or self._menu_handled:
+            return
+        if not self.pending_pool and self.input_stage != "topics":
+            return
+        self._menu_handled = True
+        self._cancel_selection_timer()
+        mins = max(1, self.selection_timeout_sec // 60)
+        if self.input_stage == "topics" or not self.pending_pool:
+            self.input_stage = ""
+            self._notify(
+                f"No update for {mins} min — auto-picking top {self.min_stories} stories using default topics..."
+            )
+            self.generate_and_send(category_hint=self.pending_category_hint, language=self.pending_language, story_count=self.min_stories)
+            return
+        self.input_stage = ""
+        self.selected_indices = set(range(min(self.min_stories, len(self.pending_pool))))
+        self._notify(
+            f"No update for {mins} min — auto-picking top {len(self.selected_indices)} stories and generating your default Reel..."
+        )
+        self.generate_from_selection()
+
+    def _save_custom_topics(self, topics: Optional[List[str]]) -> List[str]:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        state = {}
+        if STATE_PATH.exists():
+            try:
+                state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                state = {}
+        if topics:
+            state["custom_topics"] = topics
+            self.custom_topics = list(topics)
+        else:
+            state.pop("custom_topics", None)
+            self.custom_topics = load_configured_topics(None)
+        STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        return list(self.custom_topics)
+
+    def _notify_all(self, text: str, reply_markup: Optional[dict] = None) -> Dict[str, Optional[int]]:
+        if self.tg and self.chat_ids:
+            msg_ids: Dict[str, Optional[int]] = {}
+            for cid in self.chat_ids:
+                try:
+                    resp = self.tg.send_message(cid, text, reply_markup=reply_markup)
+                    msg_ids[cid] = resp.get("result", {}).get("message_id")
+                except Exception as exc:
+                    print(f"[TG] send_message failed for chat_id={cid}: {exc}", flush=True)
+            return msg_ids
+        print(f"[TG] {text}", flush=True)
+        return {}
 
     def _notify(self, text: str, reply_markup: Optional[dict] = None) -> Optional[int]:
-        if self.tg and self.chat_id:
-            resp = self.tg.send_message(self.chat_id, text, reply_markup=reply_markup)
-            return resp.get("result", {}).get("message_id")
-        print(f"[TG] {text}", flush=True)
-        return None
+        msg_ids = self._notify_all(text, reply_markup=reply_markup)
+        return next((m for m in msg_ids.values() if m is not None), None)
+
+    def _build_topic_keyboard(self) -> dict:
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": "All Topics -> Fetch News", "callback_data": "topic:all"},
+                    {"text": f"Auto Top {self.min_stories} Video", "callback_data": "topic:auto5"},
+                ]
+            ]
+        }
 
     def _build_selection_keyboard(self) -> dict:
-        rows: List[List[dict]] = []
-        n = len(self.pending_pool)
-        for start in (0, 5):
-            row = []
-            for idx in range(start, min(start + 5, n)):
-                mark = "☑" if idx in self.selected_indices else "☐"
-                row.append({"text": f"{mark} {idx + 1}", "callback_data": f"sel:toggle:{idx}"})
-            if row:
-                rows.append(row)
-        rows.append(
-            [
-                {"text": f"Auto Top {self.min_stories}", "callback_data": "sel:auto5"},
-                {"text": "Clear", "callback_data": "sel:clear"},
-                {"text": "Refresh", "callback_data": "sel:refresh"},
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": f"Auto Top {self.min_stories} Video", "callback_data": "sel:auto5"},
+                    {"text": "Change Topics", "callback_data": "sel:topics"},
+                    {"text": "Refresh", "callback_data": "sel:refresh"},
+                ]
             ]
-        )
-        sel_cnt = len(self.selected_indices)
-        gen_label = (
-            f"Generate Video ({sel_cnt} selected)"
-            if sel_cnt >= self.min_stories
-            else f"Generate Video ({sel_cnt}/{self.min_stories} min)"
-        )
-        rows.append([{"text": gen_label, "callback_data": "sel:generate"}])
-        return {"inline_keyboard": rows}
+        }
 
-    def present_news_menu(self, category_hint: Optional[str] = None, language: Optional[str] = None) -> None:
-        """Fetch top verified stories and present an interactive multi-select checklist."""
+    def present_topic_menu(self, category_hint: Optional[str] = None, language: Optional[str] = None) -> None:
+        """Step 1 after /new: let user select topic numbers (comma-separated) or enter custom topics."""
         lang = normalize_language(language or self.default_language)
         with self.lock:
+            self._cancel_selection_timer()
+            self._menu_handled = False
             self.pending_language = lang
-            self._notify(f"Fetching latest verified news across India, Geopolitics, Tech & IPL ({lang.upper()})...")
-            candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
-            pool = select_diverse_pool(candidates, skip_titles=self.skipped_titles, category_hint=category_hint, limit=10)
+            self.pending_category_hint = category_hint
+            self.topic_choices = self._merged_topic_choices()
+            self.input_stage = "topics"
+            self._menu_token += 1
+            token = self._menu_token
+            timeout_note = (
+                f"\n(Auto-sends top {self.min_stories} default video if no update in {self.selection_timeout_sec // 60} min.)"
+                if self.selection_timeout_sec >= 60
+                else ""
+            )
+            lines = [f"Step 1/2 — Choose news topics for your {lang.upper()} video:\n"]
+            for idx, topic in enumerate(self.topic_choices):
+                lines.append(f"{idx + 1}. {topic}")
+            lines.append(
+                "\nReply with comma-separated numbers (e.g. '1, 3, 5'),\n"
+                "or type custom topics (e.g. 'gold, share market, olympics'),\n"
+                "or reply '0' / 'all' for all topics."
+            )
+            if timeout_note:
+                lines.append(timeout_note)
+            self.menu_msg_id = self._notify("\n".join(lines), reply_markup=self._build_topic_keyboard())
+            if self.tg and self.chat_id:
+                self._schedule_selection_timer(token)
+
+    def present_news_menu(
+        self,
+        category_hint: Optional[str] = None,
+        language: Optional[str] = None,
+        topics_override: Optional[List[str]] = None,
+    ) -> None:
+        """Step 2: Fetch top verified stories and present a clean numbered list for comma-separated picks."""
+        lang = normalize_language(language or self.default_language)
+        active_topics = topics_override if topics_override else self.custom_topics
+        with self.lock:
+            self._cancel_selection_timer()
+            self._menu_handled = False
+            self.pending_language = lang
+            self.pending_category_hint = category_hint
+            topics_str = ", ".join(active_topics[:8])
+            self.current_stage = f"Fetching verified news ({lang.upper()})..."
+            self._notify(f"Fetching latest verified news ({lang.upper()}) for topics: {topics_str}...")
+            candidates = fetch_verified_candidates(
+                CANDIDATES_PATH,
+                HISTORY_PATH,
+                custom_topics=active_topics,
+                state_path=STATE_PATH,
+            )
+            pool = select_diverse_pool(
+                candidates,
+                skip_titles=self.skipped_titles,
+                category_hint=category_hint,
+                limit=10,
+                preferred_topics=active_topics,
+            )
             if not pool:
                 self._notify("No new 2+ source corroborated stories found right now.")
                 return
             self.pending_pool = pool
             self.selected_indices.clear()
-            lines = [f"Pick at least {self.min_stories} stories for your {lang.upper()} video (tap numbers below or reply e.g. '1 3 5 7 9'):\n"]
+            self.input_stage = "news"
+            self._menu_token += 1
+            token = self._menu_token
+            timeout_note = (
+                f"\n(Auto-sends top {self.min_stories} default video if no update in {self.selection_timeout_sec // 60} min.)"
+                if self.selection_timeout_sec >= 60
+                else ""
+            )
+            lines = [f"Step 2/2 — Pick at least {self.min_stories} stories for your {lang.upper()} video:\n"]
             for idx, item in enumerate(pool):
                 lines.append(f"{idx + 1}. [{item.get('category', 'News')}] {item['headline']} ({item.get('source_count', 2)} sources)")
+            lines.append(f"\nReply with comma-separated numbers (e.g. '1, 2, 4, 6, 8'), or tap Auto Top {self.min_stories}.")
+            if timeout_note:
+                lines.append(timeout_note)
             self.menu_msg_id = self._notify("\n".join(lines), reply_markup=self._build_selection_keyboard())
+            if self.tg and self.chat_id:
+                self._schedule_selection_timer(token)
 
     def toggle_selection(self, idx: int) -> str:
         if idx < 0 or idx >= len(self.pending_pool):
@@ -341,6 +551,9 @@ class BotController:
         if len(self.selected_indices) < self.min_stories:
             self._notify(f"Please select at least {self.min_stories} stories first (currently {len(self.selected_indices)}/{self.min_stories}).")
             return
+        self._menu_handled = True
+        self.input_stage = ""
+        self._cancel_selection_timer()
         chosen = [self.pending_pool[i] for i in sorted(self.selected_indices) if 0 <= i < len(self.pending_pool)]
         lang = self.pending_language
         with self.lock:
@@ -360,18 +573,25 @@ class BotController:
                 )
                 tracker.update(f"2/4 Picked '{story.get('title')}' ({provider}). Preparing audio...")
                 report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
-                tracker.update("4/4 Uploading finished Reel to Telegram...")
+                tracker.begin_upload("4/4 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
-                tracker.update("Done! Review your video below.")
+                tracker.finish("Done! Review your video below.")
 
     def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
         """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
         if self.busy:
-            self._notify(f"Still working in background: {self.current_stage}\nI'll send the video as soon as it's ready!")
+            stage = self.current_stage
+            low_stage = stage.lower()
+            if "fetch" in low_stage or "topic" in low_stage:
+                self._notify(f"Please wait — {stage}\nYour news list will appear in a moment.")
+            elif any(k in low_stage for k in ("scripting", "audio", "voiceover", "render", "visual", "upload", "rewrit")):
+                self._notify(f"Please wait — {stage}\nI'll send the video as soon as it's ready!")
+            else:
+                self._notify(f"Please wait — {stage}\nI'll reply as soon as it's done.")
             return
 
         self.busy = True
-        self.current_stage = "Starting background task..."
+        self.current_stage = "Processing your request..."
 
         def _worker() -> None:
             try:
@@ -394,8 +614,15 @@ class BotController:
         lang = normalize_language(language or self.default_language)
         count = story_count if story_count is not None else self.default_story_count
         with self.lock:
+            self._menu_handled = True
+            self._cancel_selection_timer()
             with _ProgressTracker(self, f"1/5 Fetching & cross-verifying news ({count}-story {lang.upper()} digest)...") as tracker:
-                candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
+                candidates = fetch_verified_candidates(
+                    CANDIDATES_PATH,
+                    HISTORY_PATH,
+                    custom_topics=self.custom_topics,
+                    state_path=STATE_PATH,
+                )
                 if candidates.get("corroborated_count", 0) == 0:
                     tracker.update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
                     return
@@ -412,9 +639,9 @@ class BotController:
                 )
                 tracker.update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
                 report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"4/5 {s}"))
-                tracker.update("5/5 Uploading finished Reel to Telegram...")
+                tracker.begin_upload("5/5 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
-                tracker.update("Done! Review your video below.")
+                tracker.finish("Done! Review your video below.")
 
     def handle_chat_command(self, text: str) -> None:
         cmd = text.strip()
@@ -422,14 +649,61 @@ class BotController:
 
         if low in ("/start", "/help", "help"):
             self._notify(
-                "Daily Reel Bot V3 Ready!\n"
-                "- /new (multi-select news checklist, min 5 stories)\n"
+                "Vibe Pettige Bot V4 Ready!\n"
+                "- /new: Step 1 pick topic numbers -> Step 2 pick 5+ news numbers (comma-separated)\n"
+                "- /menu: Jump straight to the latest 10-story news list\n"
+                "- /topics gold, share market, ipl, olympics (view or set search topics)\n"
+                "- /channels: Check Instagram, Facebook & YouTube publishing connection status\n"
                 "- /new hindi | /new kannada | /new tamil | /new telugu\n"
                 "- /new auto (auto-pick top 5), /new single (1 deep-dive)\n"
                 "- /status: Check current draft or live background progress\n"
-                "- Reply with numbers (e.g. '1 3 5 7 9') or edit ('translate to Hindi', 'make it funnier')\n"
-                "- Reply 'post' (or tap Post All) to approve & log/publish"
+                "- Reply with comma-separated numbers (e.g. '1, 3, 5, 7, 9') or edit ('translate to Hindi')\n"
+                "- Reply 'post' (or tap Post All) to approve & publish"
             )
+            return
+
+        if low in ("/channels", "channels"):
+            conn = get_connection_status()
+            lines = ["Publishing Channels Status:"] + [f"- {k.title()}: {v}" for k, v in conn.items()]
+            self._notify("\n".join(lines))
+            return
+
+        if low.startswith("/topics") or low.startswith("topics:") or low.startswith("set topics"):
+            if low.startswith("/topics"):
+                arg = cmd[7:].strip()
+            elif low.startswith("topics:"):
+                arg = cmd[7:].strip()
+            else:
+                arg = cmd[10:].strip(" :")
+            if not arg:
+                self._notify(
+                    f"Active news topics:\n{', '.join(self.custom_topics)}\n\n"
+                    f"To update, send:\n/topics gold, share market, ipl, cricket, olympics, india, geopolitics\n"
+                    f"Or reset to default: /topics reset"
+                )
+                return
+            if arg.lower() == "reset":
+                active = self._save_custom_topics(None)
+                self._notify(f"Reset topics to default: {', '.join(active)}")
+                return
+            parsed = parse_topics_text(arg)
+            if not parsed:
+                self._notify("Could not read any topics. Example: /topics gold, share market, ipl, cricket, olympics")
+                return
+            active = self._save_custom_topics(parsed)
+            self._notify(f"Saved news search topics:\n{', '.join(active)}\nFetching fresh news checklist now...")
+            self.present_news_menu()
+            return
+
+        if low in ("cancel", "/cancel"):
+            self._menu_handled = True
+            self.input_stage = ""
+            self._cancel_selection_timer()
+            self._notify("Cancelled pending selection / auto-default timer.")
+            return
+
+        if low in ("change topics", "pick topics", "choose topics"):
+            self.present_topic_menu(language=self.pending_language)
             return
 
         if low == "/status":
@@ -438,7 +712,10 @@ class BotController:
             if STORY_PATH.exists():
                 title = json.loads(STORY_PATH.read_text(encoding="utf-8")).get("title", "")
             busy_line = f"\nBackground job: {self.current_stage}" if self.busy else "\nBackground job: Idle"
-            self._notify(f"Current draft: {title or 'None'}\nVideo ready: {exists}{busy_line}")
+            self._notify(
+                f"Current draft: {title or 'None'}\nVideo ready: {exists}"
+                f"\nActive topics: {', '.join(self.custom_topics)}{busy_line}"
+            )
             return
 
         if low.startswith("/new"):
@@ -454,38 +731,72 @@ class BotController:
             if is_auto:
                 self.generate_and_send(category_hint=hint, language=lang, story_count=count)
             else:
-                self.present_news_menu(category_hint=hint, language=lang)
+                self.present_topic_menu(category_hint=hint, language=lang)
             return
 
-        # Support direct number selection in chat when checklist is open (e.g. '1, 3, 5, 7, 9')
+        if low in ("post", "ok post", "approve", "publish", "ok"):
+            self.input_stage = ""
+            self.approve_and_post()
+            return
+
+        if low in ("/menu", "menu", "news list", "list", "show news", "next", "next news", "change news", "another news"):
+            if low in ("next", "next news", "change news", "another news"):
+                with self.lock:
+                    if STORY_PATH.exists():
+                        cur = json.loads(STORY_PATH.read_text(encoding="utf-8"))
+                        for st_title in cur.get("story_titles") or [cur.get("title", "")]:
+                            if st_title:
+                                self.skipped_titles.append(st_title)
+            self.present_news_menu()
+            return
+
+        # Step 1 handler: user is choosing news topics via comma-separated numbers or custom text
+        if self.input_stage == "topics" and self.topic_choices:
+            if low in ("0", "all", "skip", "default"):
+                self.present_news_menu(
+                    category_hint=self.pending_category_hint,
+                    language=self.pending_language,
+                    topics_override=self.topic_choices,
+                )
+                return
+            if re.fullmatch(r"[\d\s,]+", cmd):
+                nums = [int(n) - 1 for n in re.findall(r"\d+", cmd)]
+                valid = [n for n in dict.fromkeys(nums) if 0 <= n < len(self.topic_choices)]
+                if not valid:
+                    self._notify(f"Please reply with valid numbers between 1 and {len(self.topic_choices)} (e.g. '1, 3, 5'), or '0' for all.")
+                    return
+                picked_topics = [self.topic_choices[n] for n in valid]
+                self.present_news_menu(
+                    category_hint=self.pending_category_hint,
+                    language=self.pending_language,
+                    topics_override=picked_topics,
+                )
+                return
+            custom = parse_topics_text(cmd)
+            if custom:
+                self.present_news_menu(
+                    category_hint=self.pending_category_hint,
+                    language=self.pending_language,
+                    topics_override=custom,
+                )
+                return
+
+        # Step 2 handler: user is picking news stories via comma-separated numbers (e.g. '1, 2, 4, 6, 8')
         if self.pending_pool and re.fullmatch(r"[\d\s,]+", cmd):
             nums = [int(n) - 1 for n in re.findall(r"\d+", cmd)]
             valid = [n for n in dict.fromkeys(nums) if 0 <= n < len(self.pending_pool)]
             if valid:
                 self.selected_indices = set(valid)
-                if self.tg and self.chat_id and self.menu_msg_id is not None:
-                    self.tg.edit_reply_markup(self.chat_id, self.menu_msg_id, self._build_selection_keyboard())
                 if len(self.selected_indices) >= self.min_stories:
                     self.generate_from_selection()
                 else:
+                    picked_str = ", ".join(str(n + 1) for n in valid)
                     self._notify(
-                        f"Selected {len(self.selected_indices)}/{self.min_stories} stories. "
-                        f"Pick at least {self.min_stories - len(self.selected_indices)} more."
+                        f"You picked {len(self.selected_indices)}/{self.min_stories} stories ({picked_str}). "
+                        f"Please reply with at least {self.min_stories} comma-separated numbers (e.g. '1, 2, 3, 4, 5')."
                     )
                 return
-
-        if low in ("post", "ok post", "approve", "publish", "ok"):
-            self.approve_and_post()
-            return
-
-        if low in ("next", "next news", "change news", "another news"):
-            with self.lock:
-                if STORY_PATH.exists():
-                    cur = json.loads(STORY_PATH.read_text(encoding="utf-8"))
-                    for st_title in cur.get("story_titles") or [cur.get("title", "")]:
-                        if st_title:
-                            self.skipped_titles.append(st_title)
-            self.present_news_menu()
+            self._notify(f"Please reply with comma-separated numbers between 1 and {len(self.pending_pool)} (at least {self.min_stories}).")
             return
 
         # Free-form chat edit via Free LLM
@@ -507,9 +818,9 @@ class BotController:
                 revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
                 tracker.update(f"2/4 Updated script via {provider}. Preparing audio...")
                 report_lines = render_verified_story(revised, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
-                tracker.update("4/4 Uploading updated Reel to Telegram...")
+                tracker.begin_upload("4/4 Uploading updated Reel to Telegram...")
                 self._deliver_preview(revised, report_lines, provider)
-                tracker.update("Done! Review your updated video below.")
+                tracker.finish("Done! Review your updated video below.")
 
     def approve_and_post(self) -> None:
         with self.lock:
@@ -517,12 +828,14 @@ class BotController:
                 self._notify("No rendered video found to post. Send /new first.")
                 return
             story = json.loads(STORY_PATH.read_text(encoding="utf-8"))
+            self.current_stage = "Uploading approved Reel to connected platforms..."
+            self._notify("Publishing approved Reel to connected platforms...")
             results = publish_all(VIDEO_PATH, story)
 
             sources = [s.get("name", "") for s in story.get("verification", {}).get("sources", [])]
             hist = HistoryStore(HISTORY_PATH)
             covered_titles = story.get("story_titles") or [story.get("title", "")]
-            platforms = [k for k, v in results.items() if not v.startswith("NOT_CONNECTED")]
+            platforms = [k for k, v in results.items() if v.startswith("PUBLISHED")]
             for st_title in covered_titles:
                 if st_title:
                     hist.record_story(
@@ -542,9 +855,13 @@ class BotController:
             f"Verified by: {sources_short}\n\n"
             f"Reply with any edit (e.g. 'make it serious', 'change hook', 'next news') or tap Post All."
         )
-        if self.tg and self.chat_id:
-            self.tg.send_video(self.chat_id, VIDEO_PATH, tg_caption, reply_markup=APPROVAL_KEYBOARD)
-            self.tg.send_message(self.chat_id, "Verification & Caption Preview:\n" + "\n".join(report_lines[:10]))
+        if self.tg and self.chat_ids:
+            for cid in self.chat_ids:
+                try:
+                    self.tg.send_video(cid, VIDEO_PATH, tg_caption, reply_markup=APPROVAL_KEYBOARD)
+                    self.tg.send_message(cid, "Verification & Caption Preview:\n" + "\n".join(report_lines[:10]))
+                except Exception as exc:
+                    print(f"[TG] preview delivery failed for chat_id={cid}: {exc}", flush=True)
         else:
             print(tg_caption)
 
@@ -566,7 +883,7 @@ def _scheduler_loop(controller: BotController, stop_event: threading.Event) -> N
                 state["last_slot"] = slot_key
                 STATE_PATH.write_text(json.dumps(state), encoding="utf-8")
                 try:
-                    controller.present_news_menu()
+                    controller.present_topic_menu()
                 except Exception as exc:
                     controller._notify(f"Scheduled run failed: {exc}")
         stop_event.wait(20.0)
@@ -579,7 +896,7 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
     sched.start()
 
     offset = 0
-    controller._notify("Bot online! Scheduled for 11:00 AM & 7:00 PM IST. Send /new anytime to test.")
+    controller._notify("Bot V4 online! Scheduled for 11:00 AM & 7:00 PM IST. Send /new anytime for the news checklist.")
     try:
         while True:
             try:
@@ -590,39 +907,38 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                     cb = upd.get("callback_query")
                     if cb:
                         cb_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
-                        if cb_chat != controller.chat_id:
+                        if cb_chat not in controller.chat_ids:
                             continue
                         action = cb.get("data", "")
-                        if action.startswith("sel:toggle:"):
-                            idx = int(action.split(":")[-1])
-                            toast = controller.toggle_selection(idx)
-                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": toast})
-                        elif action == "sel:clear":
-                            controller.selected_indices.clear()
-                            if controller.menu_msg_id is not None:
-                                tg.edit_reply_markup(controller.chat_id, controller.menu_msg_id, controller._build_selection_keyboard())
-                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Selection cleared"})
+                        if action == "topic:all":
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Fetching news for all topics..."})
+                            controller.run_in_background(
+                                controller.present_news_menu,
+                                category_hint=controller.pending_category_hint,
+                                language=controller.pending_language,
+                                topics_override=controller.topic_choices,
+                            )
+                        elif action == "topic:auto5":
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Generating default Top 5 video..."})
+                            controller.run_in_background(
+                                controller.generate_and_send,
+                                category_hint=controller.pending_category_hint,
+                                language=controller.pending_language,
+                                story_count=controller.min_stories,
+                            )
+                        elif action == "sel:topics":
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Opening topic picker..."})
+                            controller.run_in_background(controller.present_topic_menu, language=controller.pending_language)
                         elif action == "sel:auto5":
                             controller.selected_indices = set(range(min(controller.min_stories, len(controller.pending_pool))))
-                            if controller.menu_msg_id is not None:
-                                tg.edit_reply_markup(controller.chat_id, controller.menu_msg_id, controller._build_selection_keyboard())
-                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": f"Picked top {len(controller.selected_indices)} — tap Generate Video!"})
+                            if len(controller.selected_indices) >= controller.min_stories:
+                                tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Auto-picking top 5 & generating video..."})
+                                controller.run_in_background(controller.generate_from_selection)
+                            else:
+                                tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Not enough stories in list."})
                         elif action == "sel:refresh":
                             tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Refreshing news..."})
-                            controller.run_in_background(controller.present_news_menu)
-                        elif action == "sel:generate":
-                            if len(controller.selected_indices) < controller.min_stories:
-                                tg.call(
-                                    "answerCallbackQuery",
-                                    {
-                                        "callback_query_id": cb["id"],
-                                        "text": f"Select at least {controller.min_stories} stories ({len(controller.selected_indices)}/{controller.min_stories})",
-                                        "show_alert": True,
-                                    },
-                                )
-                            else:
-                                tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Generating your video in background..."})
-                                controller.run_in_background(controller.generate_from_selection)
+                            controller.run_in_background(controller.present_news_menu, language=controller.pending_language)
                         else:
                             tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Got it! Working in background..."})
                             if action == "action:post":
@@ -643,11 +959,13 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                                 controller.run_in_background(controller.handle_chat_command, f"translate the whole video into {lang_name}")
                     elif msg:
                         msg_chat = str(msg.get("chat", {}).get("id", ""))
-                        if msg_chat != controller.chat_id:
+                        if msg_chat not in controller.chat_ids:
+                            if msg_chat:
+                                print(f"[TG] Unauthorized chat_id={msg_chat} messaged bot (add to TELEGRAM_CHAT_ID in .env)", flush=True)
                             continue
                         text = msg.get("text", "").strip()
                         if text:
-                            if text.lower() in ("/start", "/help", "help", "/status"):
+                            if text.lower() in ("/start", "/help", "help", "/status", "/channels", "channels", "cancel", "/cancel") or text.lower().strip() == "/topics":
                                 controller.handle_chat_command(text)
                             else:
                                 controller.run_in_background(controller.handle_chat_command, text)
