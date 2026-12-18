@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from audio_engine import build_audio_track, normalize_language
+from audio_engine import JobCancelled, build_audio_track, normalize_language
 from fetch_news import (
     DEFAULT_NEWS_TOPICS,
     fetch_topic_context,
@@ -190,8 +190,18 @@ APPROVAL_KEYBOARD = {
 }
 
 
-def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> List[str]:
+_ACTIVE_CANCEL_EVENT: Optional[threading.Event] = None
+
+
+def render_verified_story(
+    story: dict,
+    progress_cb: Optional[Any] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> List[str]:
     """Enforce verification safety gate, then render MP4 and write outputs."""
+    ev = cancel_event or _ACTIVE_CANCEL_EVENT
+    if ev and ev.is_set():
+        raise JobCancelled("Stopped by user (/stop)")
     report_lines = verify_story(story)
     write_verification_report(report_lines, REPORT_PATH)
     STORY_PATH.write_text(json.dumps(story, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -206,7 +216,10 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
         work_dir=work_dir,
         progress_cb=(lambda idx, tot: progress_cb(f"Generating voiceover (scene {idx}/{tot})...")) if progress_cb else None,
         story=story,
+        cancel_event=ev,
     )
+    if ev and ev.is_set():
+        raise JobCancelled("Stopped by user (/stop)")
     if progress_cb:
         progress_cb("Resolving scene visuals...")
 
@@ -222,6 +235,7 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
         out_mp4=VIDEO_PATH,
         voice_env=voice_env,
         progress_cb=_on_pct if progress_cb else None,
+        cancel_event=ev,
     )
     CAPTION_PATH.write_text(story.get("caption", ""), encoding="utf-8")
     return report_lines
@@ -243,6 +257,7 @@ class _ProgressTracker:
 
     def __enter__(self) -> "_ProgressTracker":
         self.controller.current_stage = self.stage
+        self.controller._active_tracker = self
         print(f"[BACKEND] {self.stage}", flush=True)
         try:
             self.msg_ids = self.controller._notify_all(f"[Backend] {self.stage}")
@@ -257,6 +272,8 @@ class _ProgressTracker:
 
     def __exit__(self, *_exc: Any) -> None:
         self.stop_heartbeat()
+        if getattr(self.controller, "_active_tracker", None) is self:
+            self.controller._active_tracker = None
 
     def stop_heartbeat(self) -> None:
         self.stop_event.set()
@@ -403,6 +420,8 @@ class BotController:
         self._menu_token: int = 0
         self._menu_handled: bool = False
         self._selection_timer: Optional[threading.Timer] = None
+        self.stop_job_event = threading.Event()
+        self._active_tracker: Optional[_ProgressTracker] = None
         state = self._read_state()
         self.voice_mode: str = str(state.get("voice_mode") or os.getenv("VOICE_MODE", "dual_host")).strip()
         self.template_mode: str = str(state.get("template_mode") or os.getenv("REEL_TEMPLATE", "auto")).strip()
@@ -682,11 +701,38 @@ class BotController:
                     ad_config=self.ad_config,
                     template=self.template_mode,
                 )
+                self._check_stopped()
                 tracker.update(f"2/4 Picked '{story.get('title')}' ({provider}). Preparing audio...")
-                report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
+                report_lines = self._render_with_stop(story, lambda s: tracker.update(f"3/4 {s}"))
+                self._check_stopped()
                 tracker.begin_upload("4/4 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
                 tracker.finish("Done! Review your video below.")
+
+    def _render_with_stop(self, story: dict, progress_cb: Optional[Any] = None) -> List[str]:
+        global _ACTIVE_CANCEL_EVENT
+        prev = _ACTIVE_CANCEL_EVENT
+        _ACTIVE_CANCEL_EVENT = self.stop_job_event
+        try:
+            return render_verified_story(story, progress_cb=progress_cb)
+        finally:
+            _ACTIVE_CANCEL_EVENT = prev
+
+    def _check_stopped(self) -> None:
+        if self.stop_job_event.is_set():
+            raise JobCancelled("Stopped by user (/stop)")
+
+    def request_stop(self) -> None:
+        """Cancel any active background task and any pending selection timer immediately."""
+        self.stop_job_event.set()
+        self._menu_handled = True
+        self.input_stage = ""
+        self._cancel_selection_timer()
+        if self.busy:
+            stage = self.current_stage
+            self._notify(f"Stopping active task in between ({stage})...")
+        else:
+            self._notify("Stopped. Idle and ready — send /new anytime.")
 
     def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
         """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
@@ -694,19 +740,25 @@ class BotController:
             stage = self.current_stage
             low_stage = stage.lower()
             if "fetch" in low_stage or "topic" in low_stage:
-                self._notify(f"Please wait — {stage}\nYour news list will appear in a moment.")
+                self._notify(f"Please wait — {stage}\nYour news list will appear in a moment. (Send /stop to cancel)")
             elif any(k in low_stage for k in ("scripting", "audio", "voiceover", "render", "visual", "upload", "rewrit")):
-                self._notify(f"Please wait — {stage}\nI'll send the video as soon as it's ready!")
+                self._notify(f"Please wait — {stage}\nI'll send the video as soon as it's ready! (Send /stop to cancel)")
             else:
-                self._notify(f"Please wait — {stage}\nI'll reply as soon as it's done.")
+                self._notify(f"Please wait — {stage}\nI'll reply as soon as it's done. (Send /stop to cancel)")
             return
 
+        self.stop_job_event.clear()
         self.busy = True
         self.current_stage = "Processing your request..."
 
         def _worker() -> None:
             try:
                 fn(*args, **kwargs)
+            except JobCancelled:
+                if self._active_tracker is not None:
+                    self._active_tracker.finish("Stopped by user (/stop).")
+                else:
+                    self._notify("Stopped by user (/stop).")
             except (VerificationError, Exception) as exc:
                 self._notify(f"Background task failed: {exc}")
             finally:
@@ -734,6 +786,7 @@ class BotController:
                     custom_topics=self.custom_topics,
                     state_path=STATE_PATH,
                 )
+                self._check_stopped()
                 if candidates.get("corroborated_count", 0) == 0:
                     tracker.update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
                     return
@@ -751,8 +804,10 @@ class BotController:
                     ad_config=self.ad_config,
                     template=self.template_mode,
                 )
+                self._check_stopped()
                 tracker.update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
-                report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"4/5 {s}"))
+                report_lines = self._render_with_stop(story, lambda s: tracker.update(f"4/5 {s}"))
+                self._check_stopped()
                 tracker.begin_upload("5/5 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
                 tracker.finish("Done! Review your video below.")
@@ -761,10 +816,15 @@ class BotController:
         cmd = text.strip()
         low = cmd.lower()
 
+        if low in ("/stop", "stop", "abort", "/abort"):
+            self.request_stop()
+            return
+
         if low in ("/start", "/help", "help"):
             self._notify(
                 "Vibe Pettige Bot V5 Ready!\n"
                 "- /new: Step 1 pick topic numbers -> Step 2 pick 5 to 7 news numbers (same-day or <=12h fresh!)\n"
+                "- /stop: Stop active video generation/rendering in between anytime\n"
                 "- /menu: Jump straight to the latest 12-story news list\n"
                 "- /topics gold, share market, ipl, olympics (view or set search topics)\n"
                 "- /ad: Add/edit optional End AD (send Brand | Offer | Pitch | CTA or a photo+caption; /ad on|off|clear)\n"
@@ -1029,8 +1089,10 @@ class BotController:
                     topic_q = f"{current_story.get('title', '')} {cmd}"
                     candidates["topic_recheck_results"] = fetch_topic_context(topic_q)
                 revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle, ad_config=self.ad_config)
+                self._check_stopped()
                 tracker.update(f"2/4 Updated script via {provider}. Preparing audio...")
-                report_lines = render_verified_story(revised, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
+                report_lines = self._render_with_stop(revised, lambda s: tracker.update(f"3/4 {s}"))
+                self._check_stopped()
                 tracker.begin_upload("4/4 Uploading updated Reel to Telegram...")
                 self._deliver_preview(revised, report_lines, provider)
                 tracker.finish("Done! Review your updated video below.")
@@ -1212,7 +1274,7 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                         if text:
                             tlow = text.lower().strip()
                             if (
-                                tlow in ("/start", "/help", "help", "/status", "/channels", "channels", "cancel", "/cancel", "/topics")
+                                tlow in ("/start", "/help", "help", "/status", "/channels", "channels", "cancel", "/cancel", "/stop", "stop", "/abort", "abort", "/topics")
                                 or tlow.startswith("/voice")
                                 or tlow.startswith("/template")
                                 or tlow in ("/ad", "/ad on", "/ad off", "/ad clear", "/ad status")

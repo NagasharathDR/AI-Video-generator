@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ass_captions import build_ass_file, compute_poll_layout
-from audio_engine import SceneAudio, WordTiming, normalize_language
+from audio_engine import JobCancelled, SceneAudio, WordTiming, normalize_language
 from character import render_fox_anchor
 from media_fetcher import is_video_asset, resolve_scene_image, resolve_unique_scene_image
 
@@ -757,6 +757,7 @@ def render_video(
     voice_env: List[float] | None = None,
     preview_dir: Path | None = None,
     progress_cb: Callable[[int], None] | None = None,
+    cancel_event: object | None = None,
 ) -> None:
     """Render all frames and pipe directly into FFmpeg to produce H.264 MP4."""
     fonts = {
@@ -925,6 +926,17 @@ def render_video(
         progress_cb(0)
 
     for frame_idx in range(total_frames):
+        if cancel_event is not None and cancel_event.is_set():  # type: ignore[attr-defined]
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+            proc.kill()
+            proc.wait()
+            log_fh.close()
+            if tmp_mp4.exists():
+                tmp_mp4.unlink(missing_ok=True)
+            raise JobCancelled("Stopped by user (/stop)")
         t = frame_idx / FPS
 
         # Locate active scene

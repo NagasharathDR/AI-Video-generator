@@ -18,6 +18,10 @@ import numpy as np
 
 SAMPLE_RATE = 44100
 
+
+class JobCancelled(RuntimeError):
+    """Raised cleanly when user sends /stop mid-pipeline."""
+
 LANGUAGE_VOICES = {
     "en": ("en-US-AndrewMultilingualNeural", "en-IN-NeerjaExpressiveNeural"),
     "hi": ("hi-IN-MadhurNeural", "hi-IN-SwaraNeural"),
@@ -339,6 +343,7 @@ def build_audio_track(
     fps: int = 30,
     progress_cb: Optional[Callable[[int, int], None]] = None,
     story: Optional[dict] = None,
+    cancel_event: Optional[object] = None,
 ) -> tuple[Path, float, List[SceneAudio], List[float]]:
     """Synthesize all scenes, mix voiceover + SFX + ambient bed, and return timings."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -355,6 +360,8 @@ def build_audio_track(
     async def _run_all() -> None:
         total = len(scenes)
         for i, sc in enumerate(scenes):
+            if cancel_event is not None and cancel_event.is_set():  # type: ignore[attr-defined]
+                raise JobCancelled("Stopped by user (/stop)")
             if progress_cb:
                 progress_cb(i + 1, total)
             mp3_path = work_dir / f"scene_{i:02d}.mp3"
@@ -373,6 +380,8 @@ def build_audio_track(
     asyncio.run(_run_all())
 
     for i in range(len(scenes)):
+        if cancel_event is not None and cancel_event.is_set():  # type: ignore[attr-defined]
+            raise JobCancelled("Stopped by user (/stop)")
         pcm = _mp3_to_pcm_mono(work_dir / f"scene_{i:02d}.mp3")
         scene_pcms.append(pcm)
 

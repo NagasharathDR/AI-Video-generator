@@ -990,6 +990,50 @@ class V2PipelineTests(unittest.TestCase):
                     self.assertEqual(bot.ad_config["brand"], "Vibe Store")
                     self.assertIn("Vibe Store", bot.ad_config["narration"])
 
+        # 6) /stop cooperative cancellation aborts render_video & background job cleanly
+        import threading
+        from audio_engine import JobCancelled
+        from renderer import render_video
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            wav = tp / "a.wav"
+            with wave.open(str(wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE)
+                wf.writeframes(np.zeros(SAMPLE_RATE, dtype=np.int16).tobytes())
+            ev = threading.Event()
+            ev.set()
+            st_short = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            st_short["scenes"] = st_short["scenes"][:1]
+            out_cancelled = tp / "cancelled.mp4"
+            with self.assertRaises(JobCancelled):
+                render_video(
+                    st_short,
+                    [SceneAudio(0, 0.0, 1.0, [WordTiming("hi", 0.1, 0.4)])],
+                    1.0,
+                    wav,
+                    out_cancelled,
+                    cancel_event=ev,
+                )
+            self.assertFalse(out_cancelled.exists())
+
+            stop_bot = telegram_bot.BotController(tg=None, chat_id="")
+            started = threading.Event()
+            unblock = threading.Event()
+
+            def slow_job():
+                started.set()
+                unblock.wait(timeout=2.0)
+                stop_bot._check_stopped()
+
+            stop_bot.run_in_background(slow_job)
+            self.assertTrue(started.wait(timeout=2.0))
+            stop_bot.handle_chat_command("/stop")
+            self.assertTrue(stop_bot.stop_job_event.is_set())
+            unblock.set()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
