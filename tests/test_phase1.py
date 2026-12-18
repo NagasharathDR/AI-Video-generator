@@ -1034,6 +1034,23 @@ class V2PipelineTests(unittest.TestCase):
             self.assertTrue(stop_bot.stop_job_event.is_set())
             unblock.set()
 
+        # 7) Off-topic LLM prop guard: Mercedes/car story must never show aviation_flight.png
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            merc_scene = {
+                "tag": "AUTO",
+                "headline": "MERCEDES CUTS PRICES 65 LAKH",
+                "subtext": "Following India-EU FTA",
+                "narration": "Mercedes-Benz cut car prices following the trade deal.",
+                "visual": "economy_chart",
+                "media_mode": "studio_prop",
+                "prop": "aviation_flight.png",
+            }
+            with patch("media_fetcher._fetch_openverse_cc0", return_value=None):
+                picked_p, _ = resolve_scene_image(merc_scene, tp)
+                self.assertIsNotNone(picked_p)
+                self.assertNotEqual(picked_p.name, "aviation_flight.png")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

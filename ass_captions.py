@@ -111,7 +111,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},50,&H00FFFFFF,&H00FFFFFF,&H00141826,&H550A0E1A,-1,0,0,0,100,100,0,0,3,16,0,2,60,60,415,1
+Style: Caption,{font_name},50,&H00FFFFFF,&H00FFFFFF,&H00141826,&H550A0E1A,-1,0,0,0,100,100,0,0,3,16,0,2,60,60,460,1
 Style: Headline,{font_name},64,&H00FFFFFF,&H00FFFFFF,&H000A0F1E,&H00000000,-1,0,0,0,100,100,0,0,1,4,2,5,90,90,40,1
 Style: Subtext,{font_name},36,&H00E8D4C2,&H00FFFFFF,&H000A0F1E,&H00000000,0,0,0,0,100,100,0,0,1,3,1,5,100,100,40,1
 Style: Tag,{font_name},30,&H001C140A,&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,1,0,0,5,40,40,20,1

@@ -121,7 +121,12 @@ TOPIC_RULES: list[tuple[tuple[str, ...], str, str]] = [
         "planet earth globe space",
     ),
     (
-        ("sensex", "nifty", "stock", "market", "rbi", "rupee", "inflation", "gdp", "tax", "tariff", "economy", "bank", "gold", "crore", "billion"),
+        ("car", "cars", "auto", "automobile", "ev", "electric vehicle", "mercedes", "bmw", "audi", "tesla", "maruti", "tata", "mahindra", "suv", "sedan", "vehicle"),
+        "economy_chart.png",
+        "luxury car showroom automobile",
+    ),
+    (
+        ("sensex", "nifty", "stock", "market", "rbi", "rupee", "inflation", "gdp", "tax", "tariff", "fta", "trade", "import", "export", "economy", "bank", "gold", "crore", "billion", "lakh", "price", "prices"),
         "economy_chart.png",
         "stock market finance chart",
     ),
@@ -742,16 +747,46 @@ def _fetch_public_video_clip(scene: dict, cache_dir: Path, query: str) -> tuple[
     return None, ""
 
 
-def _resolve_prop_path(scene: dict) -> tuple[Optional[Path], str]:
+SPECIALIZED_PROP_TERMS: Dict[str, tuple[str, ...]] = {
+    "aviation_flight.png": ("flight", "airline", "airport", "dgca", "indigo", "air india", "aviation", "plane", "jet", "runway", "aircraft"),
+    "cricket_ipl.png": ("ipl", "cricket", "bcci", "wicket", "auction", "bat", "bowler", "stadium", "kohli", "rohit", "stokes", "pathirana", "csk", "mi", "rcb", "kkr", "pollard", "test", "odi", "t20"),
+    "court_law.png": ("court", "supreme", "high court", "judge", "bail", "verdict", "legal", "case", "law", "petition", "justice"),
+    "energy_oil.png": ("oil", "crude", "petrol", "diesel", "fuel", "lpg", "opec", "hormuz", "pipeline", "energy", "solar", "gas", "tanker"),
+    "rescue_emergency.png": ("rescue", "flood", "earthquake", "cyclone", "disaster", "ndrf", "emergency", "mine", "evacuate", "fire", "accident"),
+}
+
+
+def _is_prop_allowed_for_scene(prop_name: str, scene: dict) -> bool:
+    terms = SPECIALIZED_PROP_TERMS.get(prop_name)
+    if not terms:
+        return True
+    text = f"{scene.get('tag', '')} {scene.get('headline', '')} {scene.get('narration', '')} {scene.get('image_query', '')}".lower()
+    return _has_term(text, terms)
+
+
+def _resolve_prop_path(scene: dict, work_dir: Optional[Path] = None) -> tuple[Optional[Path], str]:
     explicit = Path(str(scene.get("prop", "")).strip()).name
-    if explicit:
+    if explicit and _is_prop_allowed_for_scene(explicit, scene):
         explicit_path = PROPS_DIR / explicit
         if explicit_path.exists():
             return explicit_path, ""
-    prop_name = _match_topic_prop(scene) or "breaking_alert.png"
-    prop_path = PROPS_DIR / prop_name
-    if prop_path.exists():
-        return prop_path, ""
+    elif explicit and work_dir is not None:
+        # LLM supplied an off-topic prop (e.g., aviation plane on a car story): try real photo first!
+        q = _extract_topic_query(scene)
+        if q:
+            ov = _fetch_openverse_cc0(q, work_dir, scene=scene)
+            if ov is not None:
+                return ov, "Photo: Openverse CC0"
+
+    matched = _match_topic_prop(scene)
+    if matched and _is_prop_allowed_for_scene(matched, scene):
+        prop_path = PROPS_DIR / matched
+        if prop_path.exists():
+            return prop_path, ""
+    for cand in _compatible_props_for_scene(scene):
+        cand_p = PROPS_DIR / cand
+        if cand_p.exists():
+            return cand_p, ""
     fallback = PROPS_DIR / "breaking_alert.png"
     return (fallback, "") if fallback.exists() else (None, "")
 
@@ -772,7 +807,7 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
         return None, ""
 
     if media_mode == "studio_prop":
-        return _resolve_prop_path(scene)
+        return _resolve_prop_path(scene, work_dir=work_dir)
 
     if media_mode == "ai_generic":
         ai_path = _fetch_ai_generic_image(scene, work_dir)
@@ -787,7 +822,7 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
             openverse_path = _fetch_openverse_cc0(query, work_dir, scene=scene)
             if openverse_path is not None:
                 return openverse_path, "Photo: Openverse CC0"
-        return _resolve_prop_path(scene)
+        return _resolve_prop_path(scene, work_dir=work_dir)
 
     if media_mode == "video_clip":
         query = _extract_topic_query(scene)
@@ -797,7 +832,7 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
         openverse_path = _fetch_openverse_cc0(query, work_dir, scene=scene) if query else None
         if openverse_path is not None:
             return openverse_path, "Photo: Openverse CC0"
-        return _resolve_prop_path(scene)
+        return _resolve_prop_path(scene, work_dir=work_dir)
 
     query = _extract_topic_query(scene)
     if query:
@@ -818,7 +853,7 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
         if openverse_path is not None:
             return openverse_path, "Photo: Openverse CC0"
 
-    return _resolve_prop_path(scene)
+    return _resolve_prop_path(scene, work_dir=work_dir)
 
 
 def _compatible_props_for_scene(scene: dict) -> List[str]:
@@ -828,8 +863,8 @@ def _compatible_props_for_scene(scene: dict) -> List[str]:
         return ["cricket_ipl.png", "sports_trophy.png", "calendar_schedule.png"]
     if _has_term(text, ("court", "supreme", "high court", "judge", "bail", "verdict", "legal", "case", "law", "petition", "parliament", "minister", "cabinet", "election", "modi")):
         return ["court_law.png", "parliament_govt.png", "india_news.png", "breaking_alert.png"]
-    if _has_term(text, ("gold", "silver", "sensex", "nifty", "stock", "share", "market", "rbi", "rupee", "inflation", "gdp", "tax", "tariff", "economy", "bank", "oil", "crude", "energy")):
-        return ["economy_chart.png", "energy_oil.png", "india_news.png"]
+    if _has_term(text, ("gold", "silver", "sensex", "nifty", "stock", "share", "market", "rbi", "rupee", "inflation", "gdp", "tax", "tariff", "fta", "trade", "economy", "bank", "lakh", "crore", "price", "prices", "mercedes", "car", "auto", "ev", "oil", "crude", "energy")):
+        return ["economy_chart.png", "geo_globe.png", "india_news.png", "breaking_alert.png"]
     if _has_term(text, ("isro", "rocket", "satellite", "space", "ai", "tech", "cloud", "cyber", "chip", "digital", "upi", "robot", "smartphone", "software")):
         return ["science_space.png", "geo_globe.png", "tech_cloud.png", "india_news.png"]
     if _has_term(text, ("flight", "airline", "airport", "dgca", "aviation", "plane", "jet")):
