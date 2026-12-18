@@ -1,81 +1,81 @@
 {
-  "title": "Top 5 Daily Briefing",
+  "title": "టాప్ 5 డైలీ న్యూస్ బ్రీఫింగ్",
   "story_titles": [
-    "Joon's windfall, Veer's fall and the debate over IPL's auction model - Cricbuzz",
-    "IPL franchises want base prices raised after PSL poaching raises 'red flag'",
-    "India News Live Updates, 18 December 2026 | Third accused in Ekta Kapoor firing case arrested in Thane",
-    "Atomberg Technologies shares surge 14% after stellar stock market debut - The Economic Times",
-    "Explained | What does India’s association with Europe’s Horizon Europe programme mean?"
+    "ఫెడ్ వడ్డీ రేట్ల ఆందోళనలతో పడిపోతున్న బంగారం ధరలు",
+    "భారత్-యుఎస్ వాణిజ్య ఒప్పందంపై రాహుల్ గాంధీ ఆరోపణలను తిప్పికొట్టిన పీయూష్ గోయల్",
+    "భారత్-ఇయు ఎఫ్‌టిఎ కారణంగా దిగుమతి చేసుకున్న కార్ల ధరలను రూ.65 లక్షల వరకు తగ్గించిన మెర్సిడెస్ బెంజ్",
+    "శీతాకాల పార్లమెంటు సమావేశాల నేపథ్యంలో డిసెంబర్ 20న అఖిలపక్ష సమావేశాన్ని కోరిన కేంద్రం",
+    "మార్కో జాన్సన్ పిఎస్‌ఎల్ ఎంట్రీని అడ్డుకున్నారనే వార్తలను ఖండించిన క్రికెట్ సౌతాఫ్రికా"
   ],
   "category": "Digest",
-  "language": "en",
+  "language": "te",
   "voice_mode": "dual_host",
-  "date_label": "DEC 18, 2026 • TOP 5 NEWS",
+  "date_label": "డిసెంబర్ 18, 2026 • టాప్ 5 వార్తలు",
   "handle": "@VibePettige",
   "presenter": "fox",
-  "desk_label": "INDIA DESK",
+  "desk_label": "ఇండియా డెస్క్",
   "rate": "+5%",
-  "caption": "Five major headlines you need to know today! From massive IPL auction bids to exciting tech debuts and European research partnerships. Drop your favorite story number in the comments below! 👇\n\nWhich story caught your attention? Comment 1 to 5!\n\n#DailyBrief #IPL2027 #ShareMarket #IndiaNews #HorizonEurope #VibePettige",
+  "caption": "బంగారం మార్కెట్లు, వాణిజ్య విధానాలు, ఆటో ధరల తగ్గింపు, పార్లమెంటరీ అప్‌డేట్‌లు మరియు క్రికెట్ వార్తలతో కూడిన నేటి టాప్ 5 కథనాలను చూడండి! మీ ఇష్టమైన స్టోరీ నంబర్‌ను (1 నుండి 5) కింద కామెంట్ చేయండి! మరిన్ని డైలీ బ్రీఫ్‌ల కోసం లైక్ చేసి సబ్‌స్క్రైబ్ చేయండి. #DailyBrief #NewsUpdates #IndiaNews #Business #Cricket",
   "verification": {
     "verified": true,
-    "verified_at": "2026-12-18T11:19:10.770507+00:00",
-    "notes": "Cross-checked across provided corroborated outlets including Cricbuzz, ESPNcricinfo, Indian Express, The Economic Times, and The Hindu.",
+    "verified_at": "2026-12-18T12:34:27.227828+00:00",
+    "notes": "Cross-checked across provided corroborated outlets.",
     "sources": [
       {
-        "name": "Cricbuzz",
-        "url": "https://news.google.com/rss/articles/CBMi1wFBVV95cUxPNjhfeFFwbF9MYUdXbVBmRjJZSjY2QlRWTzItTXhlR0lDd2lIOE5YUWdWeG43YlJ5OGFOY1hzQ1ItLW9mZ0pBQld3engyeHdNdU1IaWVRR0FZUmsxdGlTNFpHdHpPRXRycHJWTXNkRElkQWd1ZlZTSHd1UUZHUlZ2anJaRG1wX2JmdGhhcE4zcGpHN2NYeFFCTXVrRzZGTUNCOHFFXzdSblo2cEF3a1N5RTJkYnpIZTA0NUdJV2pVM1dhbGFjdlB3RzdPbXFWb3lxZDRqMnNTZw?oc=5",
+        "name": "ET Markets",
+        "url": "https://economictimes.indiatimes.com/markets/commodities/news/gold-poised-for-second-weekly-fall-as-fed-rate-concerns-loom/articleshow/136837354.cms",
         "checked": true
       },
       {
-        "name": "ESPNcricinfo",
-        "url": "https://www.cricinfo.com/ci/content/story/1567504.html?ex_cid=OTC-RSS",
+        "name": "Times of India - India",
+        "url": "https://timesofindia.indiatimes.com/india/spreading-lies-piyush-goyal-gives-point-by-point-rebuttal-to-rahul-gandhis-charges-over-india-us-trade-deal/articleshow/136846808.cms",
         "checked": true
       },
       {
-        "name": "Indian Express - India",
-        "url": "https://indianexpress.com/article/india/india-news-live-updates-18-december-2026-delhi-mumbai-lucknow-weather-fog-modi-asansol-mine-punjab-up-elections-breaking-news-11010817/",
+        "name": "The Hindu - Business",
+        "url": "https://www.thehindu.com/business/Industry/mercedes-benz-cuts-imported-car-prices-by-upto-65-lakh-following-indiaeu-fta/article71830338.ece",
         "checked": true
       },
       {
-        "name": "The Economic Times",
-        "url": "https://news.google.com/rss/articles/CBMi6AFBVV95cUxOSXR4VkpKWmtVd3FCR1Y2UEVSMEVWVVEtT2JDZ0tKQmNhVGxmTDh3MW5MZTlyTElpc3ZxZk51VGtCZlVWWndUX2lndkMzdFhVcHgxVTdyckVLNTk1OVVCakFhMWJUSHJ0ZXJCYnpUV29MWWt0V0xodTBYX1ZQZGtOZkVFblRGTlUzLWlNWEgyOEhFVXhLNkMwT1VxMGdsTzZtQi05U2xSdnhNNENMWTlQVHhjSndSY3VFbVd6Nk0wMDVweGxBU0tkbU1GTEtFMk1rckd4MjNtSnVOVno4bXh3U2VXTTdtazFj?oc=5",
+        "name": "The New Indian Express",
+        "url": "https://news.google.com/rss/articles/CBMiywFBVV95cUxPUmQ2UGt5T1V1RW5VMGRtWWdqc29pRmpuX2xGQ3ltOE90N2w4alNiN0ZXRGFvUC1BRFdqTWx2ejdwaXVpS2x0anBoR012TEpobWZZNl9CNjlFa1AwX3RmMjBlVzZaaEEzQllmRURGYW80YmpZNDdDaS13R3lOQU95bzhQWjNNV3RDWE9Tc2FaeVBuZTQ5QXRCWS11Qy0yTlczdkY3MWZDck83MFV3M2JNckpCRHRuSHZieXZOTEcxQlBwY0E0Z3RhNDhJMA?oc=5",
         "checked": true
       },
       {
-        "name": "The Hindu - National",
-        "url": "https://www.thehindu.com/news/national/explained-what-does-indias-association-with-europes-horizon-europe-programme-mean/article71830679.ece",
+        "name": "The Indian Express",
+        "url": "https://news.google.com/rss/articles/CBMiugFBVV95cUxON1MyZU9BU3BMRU5BdmFxWWV5dXRSdFZpUG9BSHBBcjFLbzNhLVFCVm8wVkNyQWFneTNpZXNNSUZyTzduWDRBTTF2N2lOQzJ0NEF3a0s4RWNLa19La2g4WGkzaURiX3I0N2pkQWdZTUZSQnhFYmg2MEdqSl9PcEtQOXY4dUl0Tl9pOHRNRkN4Z3pZbjIxVkFsbVlOUHc1OGxvVGhnQ2t1cVktb04tZno3WlE0SVEwQ3pUX0HSAcABQVVfeXFMTUpiLXliNDgtYnlra1BwTF9xa2tRaVJVVGFORTlGVmZsMmo2SWRnRzlWMkhld2FCWDY2N2hjMEI1aVgwMFY1UU9IclRHVEt5cGg3bVVzbzd4TUZjWWVXYlZsanJKbXVlb1RSajVTeXpjOVl6a2x4VmhzZXjqNGYtcE4taW4wbWF4bWtnZnEtR19sTWZKeE1CRGVJVV9CeUtsNFdySmpfUVdHcjdGUUJ2Mkg2bWNSLWRHeF9FeEFDYWhD?oc=5",
         "checked": true
       }
     ],
     "fact_checks": [
       {
-        "claim": "Matheesha Pathirana became the most expensive player in IPL history sold for ₹28 crore to Mumbai Indians.",
-        "confirmed_by": "Cricbuzz & The Hindu"
+        "claim": "Gold prices fell amid rising inflation expectations and Federal Reserve rate hike concerns.",
+        "confirmed_by": "ET Markets & Bloomberg"
       },
       {
-        "claim": "IPL franchises want base prices raised following overseas player movements to rival leagues.",
-        "confirmed_by": "ESPNcricinfo & The Hindu"
+        "claim": "Piyush Goyal issued a point-by-point rebuttal to Rahul Gandhi regarding the India-US trade deal.",
+        "confirmed_by": "Times of India & India Today"
       },
       {
-        "claim": "The third accused in the Ekta Kapoor firing case was arrested in Thane.",
-        "confirmed_by": "Indian Express"
-      },
-      {
-        "claim": "Atomberg Technologies shares surged 14% after their stock market debut.",
-        "confirmed_by": "The Economic Times"
-      },
-      {
-        "claim": "India associated with Europe's Horizon Europe programme, giving researchers access to EU research funding.",
+        "claim": "Mercedes-Benz slashed imported car prices by up to 65 lakh rupees following the India-EU FTA.",
         "confirmed_by": "The Hindu"
+      },
+      {
+        "claim": "The Centre called an all-party meeting on December 20 ahead of the Winter Parliament Session.",
+        "confirmed_by": "The New Indian Express & LiveMint"
+      },
+      {
+        "claim": "Cricket South Africa dismissed claims that it blocked Marco Jansen's PSL move as unfounded.",
+        "confirmed_by": "The Indian Express & Telangana Today"
       }
     ]
   },
   "scenes": [
     {
-      "tag": "QUICK HOOK",
-      "headline": "FIVE BIG STORIES\nBREAKING NOW!",
-      "subtext": "Catch up with today's top updates",
-      "narration": "Five massive stories are breaking right now across cricket, business, and national news. Let's dive in!",
+      "tag": "షార్ట్ పిల్",
+      "headline": "ఐదు పెద్ద వార్తలు\nఇప్పుడే వస్తున్నాయి",
+      "subtext": "మీ వేగవంతమైన డైలీ న్యూస్ రౌండప్",
+      "narration": "మార్కెట్లు, రాజకీయాలు మరియు క్రికెట్ రంగాల నుండి ఐదు పెద్ద వార్తలు ఇప్పుడే వస్తున్నాయి, కాబట్టి వివరాల్లోకి వెళ్దాం.",
       "host": 0,
       "visual": "alert_plane",
       "media_mode": "studio_prop",
@@ -88,159 +88,183 @@
       "stat_target": 0,
       "stat_suffix": "",
       "stat_label": "",
-      "pop_lines": [],
+      "pop_lines": [
+        "ఫాస్ట్ అప్‌డేట్స్",
+        "టాప్ స్టోరీస్",
+        "సమాచారం తెలుసుకోండి"
+      ],
       "poll_options": []
     },
     {
-      "tag": "CRICKET UPDATE",
-      "headline": "PATHIRANA'S RECORD\nIPL WINDFALL",
-      "subtext": "Mumbai Indians secure star bowler for ₹28 crore",
-      "narration": "Matheesha Pathirana set a massive record, fetching a staggering twenty eight crore rupees from Mumbai Indians at the auction.",
+      "tag": "మార్కెట్లు",
+      "headline": "ఫెడ్ ఆందోళనలతో\nపడిపోతున్న బంగారం",
+      "subtext": "వారపు నష్టాల బాటలో పసిడి",
+      "narration": "యుఎస్ ఫెడరల్ రిజర్వ్ వడ్డీ రేట్లను మరింత పెంచవచ్చనే అంచనాల నేపథ్యంలో బంగారం ధరలు పడిపోతున్నాయి.",
       "host": 1,
-      "visual": "cricket_ipl",
-      "media_mode": "studio_prop",
-      "prop": "cricket_ipl.png",
-      "ai_image_prompt": "",
-      "image_query": "",
-      "mood": "smirk",
-      "sfx": "ding",
-      "accent": "#FF453A",
-      "stat_target": 28,
-      "stat_suffix": " Cr",
-      "stat_label": "Record Bid",
-      "pop_lines": [],
-      "poll_options": []
-    },
-    {
-      "tag": "IPL DEBATE",
-      "headline": "FRANCHISES DEMAND\nHIGHER BASE PRICES",
-      "subtext": "Poaching threats spark pay structure review",
-      "narration": "IPL franchises are pushing to raise base prices after overseas star player poaching raised red flags ahead of upcoming auctions.",
-      "host": 0,
       "visual": "economy_chart",
       "media_mode": "studio_prop",
       "prop": "economy_chart.png",
       "ai_image_prompt": "",
       "image_query": "",
-      "mood": "alert",
-      "sfx": "whoosh",
-      "accent": "#FF453A",
-      "stat_target": 0,
-      "stat_suffix": "",
-      "stat_label": "",
-      "pop_lines": [],
-      "poll_options": []
-    },
-    {
-      "tag": "CRIME UPDATE",
-      "headline": "EKTA KAPOOR CASE:\nTHIRD ACCUSED ARRESTED",
-      "subtext": "Thane police nab suspect in firing probe",
-      "narration": "In national news, Thane police have successfully arrested the third accused linked to the high profile Ekta Kapoor firing case.",
-      "host": 1,
-      "visual": "counter",
-      "media_mode": "interactive",
-      "prop": "court_law.png",
-      "ai_image_prompt": "",
-      "image_query": "",
       "mood": "neutral",
-      "sfx": "pop",
-      "accent": "#FF453A",
-      "stat_target": 3,
-      "stat_suffix": "rd",
-      "stat_label": "Suspect Arrested",
-      "pop_lines": [],
-      "poll_options": []
-    },
-    {
-      "tag": "MARKET DEBUT",
-      "headline": "ATOMBERG SHARES\nSURGE FOURTEEN PERCENT",
-      "subtext": "Stellar stock market debut delights investors",
-      "narration": "Turning to markets, Atomberg Technologies shares surged fourteen percent following a stellar stock market debut this morning.",
-      "host": 0,
-      "visual": "economy_chart",
-      "media_mode": "ai_generic",
-      "prop": "tech_cloud.png",
-      "ai_image_prompt": "rising financial stock exchange chart with glowing green upward arrows against abstract background",
-      "image_query": "",
-      "mood": "smirk",
       "sfx": "ding",
       "accent": "#FF453A",
-      "stat_target": 14,
-      "stat_suffix": "%",
-      "stat_label": "Share Surge",
-      "pop_lines": [],
-      "poll_options": []
-    },
-    {
-      "tag": "SCIENCE & TECH",
-      "headline": "INDIA JOINS\nHORIZON EUROPE",
-      "subtext": "New avenue for scientific and tech cooperation",
-      "narration": "India has officially associated with Europe's Horizon program, granting researchers and universities access to major EU funding.",
-      "host": 1,
-      "visual": "geo_globe",
-      "media_mode": "video_clip",
-      "prop": "science_space.png",
-      "ai_image_prompt": "",
-      "image_query": "global research network",
-      "mood": "neutral",
-      "sfx": "whoosh",
-      "accent": "#FF453A",
       "stat_target": 0,
       "stat_suffix": "",
       "stat_label": "",
-      "pop_lines": [],
+      "pop_lines": [
+        "బంగారం పతనం",
+        "ఫెడ్ రేట్లు",
+        "మార్కెట్ వాచ్"
+      ],
       "poll_options": []
     },
     {
-      "tag": "COMMUNICATION POLL",
-      "headline": "COMMENT YOUR\nFAVORITE STORY!",
-      "subtext": "Comment 1 to 5, Like & Subscribe!",
-      "narration": "Which of these five stories interested you the most? Comment your favorite story number from one to five, and don't forget to like and subscribe!",
+      "tag": "రాజకీయాలు",
+      "headline": "రాహుల్ గాంధీకి\nగోయల్ కౌంటర్",
+      "subtext": "భారత్-యుఎస్ ఒప్పందంపై ఘాటు స్పందన",
+      "narration": "భారత్-యుఎస్ వాణిజ్య ఒప్పందంపై రాహుల్ గాంధీ చేసిన ఆరోపణలకు కేంద్ర మంత్రి పీయూష్ గోయల్ పాయింట్-బై-పాయింట్ సమాధానం ఇచ్చారు.",
       "host": 0,
-      "visual": "interactive_poll",
-      "media_mode": "interactive",
+      "visual": "india_hubs",
+      "media_mode": "studio_prop",
       "prop": "parliament_govt.png",
       "ai_image_prompt": "",
       "image_query": "",
-      "mood": "question",
+      "mood": "smirk",
+      "sfx": "pop",
+      "accent": "#FF453A",
+      "stat_target": 0,
+      "stat_suffix": "",
+      "stat_label": "",
+      "pop_lines": [
+        "వాణిజ్య ఒప్పందం",
+        "ఖచ్చితమైన కౌంటర్",
+        "రాజకీయ వివాదం"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "వ్యాపారం",
+      "headline": "రూ. 65 లక్షల వరకు\nతగ్గిన మెర్సిడెస్ ధరలు",
+      "subtext": "భారత్-ఇయు ఎఫ్‌టిఎతో ఊరట",
+      "narration": "భారత్-ఇయు ఎఫ్‌టిఎ కారణంగా మెర్సిడెస్ బెంజ్ దిగుమతి చేసుకున్న లగ్జరీ కార్ల ధరలను అరవై ఐదు లక్షల రూపాయల వరకు తగ్గించింది.",
+      "host": 1,
+      "visual": "economy_chart",
+      "media_mode": "ai_generic",
+      "prop": "energy_oil.png",
+      "ai_image_prompt": "Luxury modern passenger vehicle on modern highway asphalt road",
+      "image_query": "luxury car highway",
+      "mood": "neutral",
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 65,
+      "stat_suffix": "L",
+      "stat_label": "ధర తగ్గింపు",
+      "pop_lines": [
+        "లగ్జరీ కార్లు",
+        "ధర తగ్గింపు",
+        "భారత్-ఇయు ఒప్పందం"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "పార్లమెంట్",
+      "headline": "సమావేశాల ముందు\nఅఖిలపక్ష భేటీ",
+      "subtext": "డిసెంబర్ 20న సమావేశం ఏర్పాటు చేసిన కేంద్రం",
+      "narration": "రాబోయే శీతాకాల పార్లమెంట్ సమావేశాల నేపథ్యంలో డిసెంబర్ ఇరవయ్యవ తేదీన కేంద్రం అఖిలపక్ష సమావేశాన్ని ఏర్పాటు చేసింది.",
+      "host": 0,
+      "visual": "india_hubs",
+      "media_mode": "studio_prop",
+      "prop": "india_news.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
+      "sfx": "whoosh",
+      "accent": "#FF453A",
+      "stat_target": 0,
+      "stat_suffix": "",
+      "stat_label": "",
+      "pop_lines": [
+        "శీతాకాల సమావేశాలు",
+        "అఖిలపక్ష భేటీ",
+        "కొత్త బిల్లులు"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "క్రికెట్",
+      "headline": "జాన్సన్ వార్తలను\nఖండించిన సిఎస్‌ఎ",
+      "subtext": "పిఎస్‌ఎల్ ఎంట్రీని అడ్డుకోలేదన్న సౌతాఫ్రికా",
+      "narration": "మార్కో జాన్సన్ పాకిస్తాన్ సూపర్ లీగ్‌కు వెళ్లకుండా తాము అడ్డుకున్నామనే నివేదికలను క్రికెట్ సౌతాఫ్రికా తోసిపుచ్చింది.",
+      "host": 1,
+      "visual": "cricket_ipl",
+      "media_mode": "studio_prop",
+      "prop": "sports_trophy.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
       "sfx": "boing",
       "accent": "#FF453A",
       "stat_target": 0,
       "stat_suffix": "",
       "stat_label": "",
       "pop_lines": [
-        "COMMENT 1-5",
-        "LIKE & SUBSCRIBE",
-        "STAY UPDATED"
+        "పిఎస్‌ఎల్ రూమర్స్",
+        "సిఎస్‌ఎ స్పష్టత",
+        "క్రికెట్ వార్తలు"
+      ],
+      "poll_options": []
+    },
+    {
+      "tag": "ఓట్ & సబ్‌స్క్రైబ్",
+      "headline": "మీకు ఏ స్టోరీ\nచాలా నచ్చింది?",
+      "subtext": "1 నుండి 5 వరకు నంబర్ కామెంట్ చేయండి",
+      "narration": "ఈరోజు ఏ వార్త మీ దృష్టిని ఆకర్షించింది? ఒకటి నుండి ఐదు వరకు మీ ఇష్టమైన స్టోరీ నంబర్‌ను కామెంట్ చేయండి, అలాగే లైక్ చేసి సబ్‌స్క్రైబ్ చేయండి!",
+      "host": 0,
+      "visual": "interactive_poll",
+      "media_mode": "interactive",
+      "prop": "calendar_schedule.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "question",
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 0,
+      "stat_suffix": "",
+      "stat_label": "",
+      "pop_lines": [
+        "కామెంట్ 1-5",
+        "లైక్ & సబ్‌స్క్రైబ్",
+        "ఇప్పుడే ఓటు వేయండి"
       ],
       "poll_options": [
         {
           "key": "1",
-          "label": "Pathirana IPL Record Bid",
-          "pct": 32
+          "label": "బంగారం ధరలు",
+          "pct": 28
         },
         {
           "key": "2",
-          "label": "IPL Base Price Debate",
-          "pct": 22
+          "label": "వాణిజ్య ఒప్పందం",
+          "pct": 24
         },
         {
           "key": "3",
-          "label": "Ekta Kapoor Case Arrest",
-          "pct": 18
+          "label": "మెర్సిడెస్ ధరలు",
+          "pct": 19
         },
         {
           "key": "4",
-          "label": "Atomberg Market Debut",
-          "pct": 15
+          "label": "పార్లమెంట్ భేటీ",
+          "pct": 16
         },
         {
           "key": "5",
-          "label": "Horizon Europe Deal",
+          "label": "క్రికెట్ పిఎస్‌ఎల్",
           "pct": 13
         }
       ]
     }
   ],
-  "voice": "en-IN-NeerjaExpressiveNeural"
+  "voice": "te-IN-ShrutiNeural"
 }
