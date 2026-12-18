@@ -26,7 +26,7 @@ from fetch_news import (
     parse_topics_text,
 )
 from history_store import HistoryStore
-from llm_brain import detect_language_from_text, pick_and_write_story, revise_story, select_diverse_pool
+from llm_brain import detect_language_from_text, format_ad_from_freeform, pick_and_write_story, revise_story, select_diverse_pool
 from publishers.manager import get_connection_status, publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
@@ -336,40 +336,42 @@ def _parse_chat_ids(raw_chat_id: str) -> List[str]:
     return out
 
 
-def _parse_ad_details(raw_text: str, existing: Optional[dict] = None) -> dict:
-    """Parse '/ad Brand | Headline | Pitch | CTA' or free-form promo text into structured ad config."""
+def _parse_ad_details(raw_text: str, existing: Optional[dict] = None, language: str = "en") -> dict:
+    """Parse casual ad text ('20% off at Vibe Store') OR 'Brand | Headline | Pitch | CTA' into ad config."""
     cfg = dict(existing or {})
     cleaned = raw_text.strip()
-    if "|" in cleaned:
-        parts = [p.strip() for p in cleaned.split("|") if p.strip()]
-    else:
-        parts = [p.strip() for p in cleaned.splitlines() if p.strip()]
+    if not cleaned:
+        return {**cfg, "enabled": True}
+    if "|" in cleaned or "\n" in cleaned:
+        parts = [p.strip() for p in (cleaned.split("|") if "|" in cleaned else cleaned.splitlines()) if p.strip()]
+        if len(parts) >= 4:
+            brand, headline, narration, cta = parts[0], parts[1], parts[2], parts[3]
+        elif len(parts) == 3:
+            brand, headline, cta = parts[0], parts[1], parts[2]
+            narration = f"Quick promo from {brand}: {headline}. {cta}."
+        elif len(parts) == 2:
+            brand, headline = parts[0], parts[1]
+            cta = "LINK IN BIO"
+            narration = f"Quick promo from {brand}: {headline}. Link in bio."
+        else:
+            parsed = format_ad_from_freeform(cleaned, language=language)
+            cfg.update(parsed)
+            return cfg
+        cfg.update(
+            {
+                "enabled": True,
+                "brand": brand,
+                "headline": headline,
+                "narration": narration,
+                "cta": cta,
+                "tag": cfg.get("tag") or "SPONSORED",
+            }
+        )
+        return cfg
 
-    if len(parts) >= 4:
-        brand, headline, narration, cta = parts[0], parts[1], parts[2], parts[3]
-    elif len(parts) == 3:
-        brand, headline, cta = parts[0], parts[1], parts[2]
-        narration = f"Quick promo from {brand}: {headline}. {cta}."
-    elif len(parts) == 2:
-        brand, headline = parts[0], parts[1]
-        cta = "LINK IN BIO"
-        narration = f"Quick promo from {brand}: {headline}. Link in bio."
-    else:
-        brand = cfg.get("brand") or "FEATURED PROMO"
-        headline = parts[0][:48] if parts else (cfg.get("headline") or "SPECIAL OFFER")
-        cta = cfg.get("cta") or "LINK IN BIO"
-        narration = parts[0] if parts else (cfg.get("narration") or headline)
-
-    cfg.update(
-        {
-            "enabled": True,
-            "brand": brand,
-            "headline": headline,
-            "narration": narration,
-            "cta": cta,
-            "tag": cfg.get("tag") or "SPONSORED",
-        }
-    )
+    # Single casual line: auto-structure via Free LLM (with instant offline fallback)
+    parsed = format_ad_from_freeform(cleaned, language=language)
+    cfg.update(parsed)
     return cfg
 
 
@@ -815,16 +817,15 @@ class BotController:
                 status_line = f"Current AD: {'ON' if cur.get('enabled') else 'OFF'} ({cur.get('brand') or 'Not set'})"
                 self._notify(
                     f"{status_line}\n\n"
-                    "Send your End AD details in one reply:\n"
-                    "Brand | Offer Headline | Spoken 1-line pitch | CTA\n"
-                    "Example:\nVibe Merch | 20% OFF CRICKET TEES | Grab custom cricket tees at 20 percent off! | LINK IN BIO\n\n"
-                    "Or send a photo with caption to use a custom AD banner image.\n"
-                    "Commands: /ad on | /ad off | /ad clear"
+                    "Just reply with ONE simple sentence for your AD — no special format needed!\n"
+                    "Example: Vibe Store 20% off cricket shirts, link in bio\n"
+                    "Or send a photo (with or without caption)!\n\n"
+                    "Shortcuts: /ad on | /ad off | /ad clear"
                 )
                 return
             if arg_low == "on":
                 if not (self.ad_config.get("headline") or self.ad_config.get("brand") or self.ad_config.get("image_path")):
-                    self._notify("No AD saved yet. Send `/ad Brand | Headline | Pitch | CTA` first.")
+                    self._notify("No AD saved yet. Just send `/ad your promo sentence` first.")
                     return
                 self._save_ad_config({**self.ad_config, "enabled": True})
                 self._notify(f"End AD enabled: {self.ad_config.get('brand') or self.ad_config.get('headline')}")
@@ -842,12 +843,14 @@ class BotController:
             if arg_low == "status":
                 self._notify(f"End AD Status:\n{json.dumps(self.ad_config, indent=2)}")
                 return
-            saved_ad = self._save_ad_config(_parse_ad_details(arg, self.ad_config))
+            target_lang = detect_language_from_text(arg) or self.pending_language or self.default_language
+            saved_ad = self._save_ad_config(_parse_ad_details(arg, self.ad_config, language=target_lang))
             self.input_stage = ""
             self._notify(
                 f"Saved & enabled End AD!\n"
-                f"Brand: {saved_ad['brand']}\nHeadline: {saved_ad['headline']}\nCTA: {saved_ad['cta']}\n"
-                "(It will appear right after the closing poll in your next video, or send /ad off anytime.)"
+                f"Brand: {saved_ad['brand']}\nHeadline: {saved_ad['headline']}\n"
+                f"Voice line: {saved_ad['narration']}\nCTA: {saved_ad['cta']}\n"
+                "(Will be added at the end of your next video — tap End AD: OFF or send /ad off anytime.)"
             )
             return
 
@@ -943,11 +946,13 @@ class BotController:
 
         # Guided AD text input handler
         if self.input_stage == "ad":
-            saved_ad = self._save_ad_config(_parse_ad_details(cmd, self.ad_config))
+            target_lang = detect_language_from_text(cmd) or self.pending_language or self.default_language
+            saved_ad = self._save_ad_config(_parse_ad_details(cmd, self.ad_config, language=target_lang))
             self.input_stage = ""
             self._notify(
                 f"Saved & enabled End AD!\n"
-                f"Brand: {saved_ad['brand']}\nHeadline: {saved_ad['headline']}\nCTA: {saved_ad['cta']}\n"
+                f"Brand: {saved_ad['brand']}\nHeadline: {saved_ad['headline']}\n"
+                f"Voice line: {saved_ad['narration']}\nCTA: {saved_ad['cta']}\n"
                 "Now send story numbers from your list or /new to generate!"
             )
             return
@@ -1192,7 +1197,8 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                             best_photo = photos[-1]
                             saved_p = tg.download_photo(str(best_photo.get("file_id", "")), AD_BANNER_PATH)
                             clean_cap = caption_txt[3:].strip() if caption_txt.lower().startswith("/ad") else caption_txt
-                            base_cfg = _parse_ad_details(clean_cap, controller.ad_config) if clean_cap else {**controller.ad_config, "enabled": True}
+                            target_lang = controller.pending_language or controller.default_language
+                            base_cfg = _parse_ad_details(clean_cap, controller.ad_config, language=target_lang) if clean_cap else {**controller.ad_config, "enabled": True}
                             if saved_p:
                                 base_cfg["image_path"] = str(saved_p)
                             saved_ad = controller._save_ad_config(base_cfg)
@@ -1209,7 +1215,7 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                                 tlow in ("/start", "/help", "help", "/status", "/channels", "channels", "cancel", "/cancel", "/topics")
                                 or tlow.startswith("/voice")
                                 or tlow.startswith("/template")
-                                or tlow.startswith("/ad")
+                                or tlow in ("/ad", "/ad on", "/ad off", "/ad clear", "/ad status")
                             ):
                                 controller.handle_chat_command(text)
                             else:

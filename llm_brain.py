@@ -501,6 +501,49 @@ def select_diverse_pool(
     return (pool + rest)[:limit]
 
 
+def format_ad_from_freeform(raw_text: str, language: str = "en") -> dict:
+    """Turn casual 1-line Telegram ad text into crisp Brand/Headline/Narration/CTA via Free LLM (with offline fallback)."""
+    cleaned = " ".join(str(raw_text or "").split()).strip()
+    lang = normalize_language(language)
+    lang_desc = LANGUAGE_LABELS.get(lang, LANGUAGE_LABELS["en"])
+    prompt = (
+        f"Turn this casual user promo note into a crisp 5-second Reel end-ad JSON in {lang_desc} (language code: {lang}).\n"
+        f"User input: {cleaned!r}\n\n"
+        "Return ONLY valid JSON:\n"
+        "{\n"
+        '  "brand": "Short Brand/Shop Name (2-4 words)",\n'
+        '  "headline": "BOLD 3-5 WORD OFFER",\n'
+        '  "narration": "Energetic 1-sentence spoken promo (9-13 words) in the target language",\n'
+        '  "cta": "SHORT 2-4 WORD CTA (e.g. LINK IN BIO)"\n'
+        "}"
+    )
+    try:
+        parsed, _prov = call_free_llm_json(prompt)
+        brand = str(parsed.get("brand") or "").strip() or "FEATURED PROMO"
+        headline = str(parsed.get("headline") or "").strip() or cleaned[:42]
+        narration = str(parsed.get("narration") or "").strip() or cleaned
+        cta = str(parsed.get("cta") or "").strip() or "LINK IN BIO"
+        return {
+            "enabled": True,
+            "brand": brand,
+            "headline": headline,
+            "narration": narration,
+            "cta": cta,
+            "tag": "SPONSORED",
+        }
+    except Exception:
+        words = cleaned.split()
+        brand = " ".join(words[:2]).upper() if len(words) >= 3 else "FEATURED PROMO"
+        return {
+            "enabled": True,
+            "brand": brand,
+            "headline": cleaned[:44],
+            "narration": cleaned,
+            "cta": "LINK IN BIO",
+            "tag": "SPONSORED",
+        }
+
+
 def append_sponsor_ad_scene(story: dict, ad_config: dict | None) -> dict:
     """Append (or replace) a final optional sponsor/promo AD scene right after the closing poll."""
     scenes = [s for s in story.get("scenes", []) if s.get("visual") != "sponsor_ad"]

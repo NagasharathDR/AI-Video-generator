@@ -972,6 +972,24 @@ class V2PipelineTests(unittest.TestCase):
                 bot.handle_chat_command("/ad off")
                 self.assertFalse(bot.ad_config["enabled"])
 
+                # Casual free-form ad without '|' auto-structures cleanly via LLM (or fallback)
+                with patch(
+                    "llm_brain.call_free_llm_json",
+                    return_value=(
+                        {
+                            "brand": "Vibe Store",
+                            "headline": "20% OFF TEES",
+                            "narration": "ನಮ್ಮ Vibe Store ನಲ್ಲಿ 20% ಆಫರ್ ಪಡೆಯಿರಿ!",
+                            "cta": "LINK IN BIO",
+                        },
+                        "Gemini Free",
+                    ),
+                ):
+                    bot.handle_chat_command("/ad 20% off Vibe Store shirts in Kannada")
+                    self.assertTrue(bot.ad_config["enabled"])
+                    self.assertEqual(bot.ad_config["brand"], "Vibe Store")
+                    self.assertIn("Vibe Store", bot.ad_config["narration"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
