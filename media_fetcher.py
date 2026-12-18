@@ -17,9 +17,14 @@ from typing import Dict, List, Optional
 from PIL import Image
 
 PROPS_DIR = Path(__file__).resolve().parent / "assets" / "props"
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v"}
 
 # Interactive data/poll visuals keep their native animated vector cards rather than static photos
 INTERACTIVE_ONLY_VISUALS = {"counter", "meme_pop", "interactive_poll"}
+
+
+def is_video_asset(path: Optional[Path]) -> bool:
+    return bool(path is not None and path.suffix.lower() in VIDEO_EXTENSIONS)
 
 VISUAL_TO_PROP: Dict[str, str] = {
     "cricket_ipl": "cricket_ipl.png",
@@ -553,6 +558,160 @@ def _fetch_openverse_cc0(query: str, cache_dir: Path, scene: Optional[dict] = No
     return None
 
 
+def _download_valid_video(video_url: str, dest: Path, max_bytes: int = 20_000_000) -> Optional[Path]:
+    try:
+        req = urllib.request.Request(video_url, headers={"User-Agent": "DailyNewsReels/4.0 (https://github.com)"})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            chunks: List[bytes] = []
+            total = 0
+            while True:
+                buf = resp.read(256 * 1024)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > max_bytes:
+                    return None
+                chunks.append(buf)
+        raw = b"".join(chunks)
+        if len(raw) < 10_000:
+            return None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+        return dest
+    except Exception:
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        return None
+
+
+def _fetch_nasa_video(query: str, cache_dir: Path, scene: Optional[dict] = None) -> Optional[Path]:
+    """Fetch Public Domain MP4 video clips from NASA Image & Video Library (zero API key)."""
+    if not query or os.getenv("ENABLE_FREE_VIDEO_CLIPS", "true").strip().lower() in ("0", "false", "no"):
+        return None
+    slug = hashlib.sha1(f"nasa|{query}".encode("utf-8")).hexdigest()[:12]
+    dest = cache_dir / f"nasa_{slug}.mp4"
+    if dest.exists() and dest.stat().st_size > 10_000:
+        return dest
+    try:
+        q = urllib.parse.quote_plus(query)
+        url = f"https://images-api.nasa.gov/search?q={q}&media_type=video"
+        req = urllib.request.Request(url, headers={"User-Agent": "DailyNewsReels/4.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        items = data.get("collection", {}).get("items", [])[:6]
+        candidates: List[dict] = []
+        for it in items:
+            meta = (it.get("data") or [{}])[0]
+            manifest_url = str(it.get("href", "")).strip()
+            thumbs = [lnk.get("href") for lnk in it.get("links", []) if lnk.get("rel") == "preview" and lnk.get("href")]
+            if not manifest_url or not thumbs:
+                continue
+            candidates.append(
+                {
+                    "thumb_url": thumbs[0],
+                    "manifest_url": manifest_url,
+                    "title": str(meta.get("title", "")).strip(),
+                }
+            )
+        if not candidates:
+            return None
+        chosen = pick_best_image_with_vision(scene or {"image_query": query}, candidates)
+        if not chosen:
+            return None
+        m_req = urllib.request.Request(chosen["manifest_url"], headers={"User-Agent": "DailyNewsReels/4.0"})
+        with urllib.request.urlopen(m_req, timeout=12) as m_resp:
+            asset_urls = json.loads(m_resp.read().decode("utf-8"))
+        # Prefer medium/mobile MP4 (~1-8 MB) over huge 4K ~orig.mp4
+        mp4s = [str(u) for u in asset_urls if str(u).lower().endswith(".mp4")]
+        mp4s.sort(key=lambda u: (0 if "~medium" in u or "~mobile" in u or "~small" in u else 1, len(u)))
+        for mp4_url in mp4s[:2]:
+            saved = _download_valid_video(mp4_url, dest)
+            if saved is not None:
+                return saved
+        return None
+    except Exception:
+        return None
+
+
+def _fetch_wikimedia_video(query: str, cache_dir: Path, scene: Optional[dict] = None) -> Optional[Path]:
+    """Fetch CC0 / Public Domain WebM video clips from Wikimedia Commons (zero API key)."""
+    if not query or os.getenv("ENABLE_FREE_VIDEO_CLIPS", "true").strip().lower() in ("0", "false", "no"):
+        return None
+    slug = hashlib.sha1(f"wiki|{query}".encode("utf-8")).hexdigest()[:12]
+    dest = cache_dir / f"wiki_{slug}.webm"
+    if dest.exists() and dest.stat().st_size > 10_000:
+        return dest
+    try:
+        q = urllib.parse.quote_plus(f"{query} filetype:webm")
+        search_url = f"https://commons.wikimedia.org/w/api.php?action=query&list=search&srsearch={q}&srnamespace=6&srlimit=6&format=json"
+        req = urllib.request.Request(search_url, headers={"User-Agent": "DailyNewsReels/4.0 (educational)"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            sdata = json.loads(resp.read().decode("utf-8"))
+        titles = [it.get("title", "") for it in sdata.get("query", {}).get("search", []) if it.get("title")]
+        if not titles:
+            return None
+
+        info_q = urllib.parse.urlencode(
+            {
+                "action": "query",
+                "titles": "|".join(titles[:5]),
+                "prop": "imageinfo",
+                "iiprop": "url|extmetadata|mime|size",
+                "iiurlwidth": "384",
+                "format": "json",
+            }
+        )
+        ireq = urllib.request.Request(
+            f"https://commons.wikimedia.org/w/api.php?{info_q}",
+            headers={"User-Agent": "DailyNewsReels/4.0 (educational)"},
+        )
+        with urllib.request.urlopen(ireq, timeout=12) as iresp:
+            idata = json.loads(iresp.read().decode("utf-8"))
+
+        candidates: List[dict] = []
+        for page in idata.get("query", {}).get("pages", {}).values():
+            ii = (page.get("imageinfo") or [{}])[0]
+            lic = str(ii.get("extmetadata", {}).get("LicenseShortName", {}).get("value", "")).lower()
+            if not any(tag in lic for tag in ("cc0", "public domain", "pd-")):
+                continue
+            vid_url = str(ii.get("url", "")).strip()
+            thumb_url = str(ii.get("thumburl", "")).strip()
+            size_b = int(ii.get("size", 0) or 0)
+            if not vid_url or not thumb_url or size_b > 20_000_000:
+                continue
+            candidates.append(
+                {
+                    "thumb_url": thumb_url,
+                    "video_url": vid_url,
+                    "title": str(page.get("title", "")).replace("File:", ""),
+                    "license": lic,
+                }
+            )
+        if not candidates:
+            return None
+        chosen = pick_best_image_with_vision(scene or {"image_query": query}, candidates)
+        if not chosen:
+            return None
+        return _download_valid_video(chosen["video_url"], dest)
+    except Exception:
+        return None
+
+
+def _fetch_public_video_clip(scene: dict, cache_dir: Path, query: str) -> tuple[Optional[Path], str]:
+    """Fetch a Vision-checked Public Domain / CC0 video clip from NASA or Wikimedia Commons."""
+    if not query or os.getenv("ENABLE_FREE_VIDEO_CLIPS", "true").strip().lower() in ("0", "false", "no"):
+        return None, ""
+    text = f"{scene.get('tag', '')} {scene.get('headline', '')} {query}".lower()
+    if _has_term(text, ("isro", "nasa", "space", "rocket", "satellite", "orbit", "earth", "moon", "mars", "climate", "solar", "planet", "aircraft", "plane")):
+        nasa_vid = _fetch_nasa_video(query, cache_dir, scene=scene)
+        if nasa_vid is not None:
+            return nasa_vid, "Video: NASA"
+    wiki_vid = _fetch_wikimedia_video(query, cache_dir, scene=scene)
+    if wiki_vid is not None:
+        return wiki_vid, "Video: Wikimedia CC0"
+    return None, ""
+
+
 def _resolve_prop_path(scene: dict) -> tuple[Optional[Path], str]:
     explicit = Path(str(scene.get("prop", "")).strip()).name
     if explicit:
@@ -583,6 +742,16 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
             return ai_path, "Visual: AI Studio"
         return _resolve_prop_path(scene)
 
+    if media_mode == "video_clip":
+        query = _extract_topic_query(scene)
+        vid_path, vid_credit = _fetch_public_video_clip(scene, work_dir, query)
+        if vid_path is not None:
+            return vid_path, vid_credit
+        openverse_path = _fetch_openverse_cc0(query, work_dir, scene=scene) if query else None
+        if openverse_path is not None:
+            return openverse_path, "Photo: Openverse CC0"
+        return _resolve_prop_path(scene)
+
     query = _extract_topic_query(scene)
     if query:
         pixabay_path = _fetch_pixabay_photo(query, work_dir)
@@ -592,6 +761,11 @@ def resolve_scene_image(scene: dict, work_dir: Path) -> tuple[Optional[Path], st
         pexels_path = _fetch_pexels_photo(query, work_dir)
         if pexels_path is not None:
             return pexels_path, "Photo: Pexels"
+
+        if media_mode == "openverse_cc0":
+            vid_path, vid_credit = _fetch_public_video_clip(scene, work_dir, query)
+            if vid_path is not None:
+                return vid_path, vid_credit
 
         openverse_path = _fetch_openverse_cc0(query, work_dir, scene=scene)
         if openverse_path is not None:

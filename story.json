@@ -1,77 +1,85 @@
 {
-  "title": "Top 5 News Digest: IPL 2027 Auction, Crude Oil & Vijay SUVs",
+  "title": "Top 5 Stories Digest: Gold, Trade, IPL, AI & EU",
   "story_titles": [
-    "Punjab Kings squad, IPL auction 2027: Full list of players bought, retained and more",
-    "Mumbai Indians squad, IPL auction 2027: Full list of players bought, retained and more",
-    "IPL 2027 mini-auction: Ben Stokes goes to KKR, Shai Hope to SRH; Nathan Smith to CSK",
-    "Crude oil hits 4-month low despite West Asia tensions: What falling prices mean for India’s economy, inflation and rupee",
-    "Vijay to distribute SUVs to 123 Tamil Nadu MLAs, DMK and Left parties opt out"
+    "Gold Rate Today, December 18: Check 18, 22 and 24 carat gold prices in Chennai, Mumbai, Delhi, Kolkata and other cities",
+    "'No Tariff, $600 Billion Pledge': Trump's Inflated Claims On India Trade Deal - NDTV",
+    "Dry spell of sporting ties ends as Bangladesh cricketers set to return to IPL",
+    "Global Market Today: Asian stocks gain on AI trade bounce, bonds drop",
+    "EU Foreign Policy Chief Kallas calls for deeper EU-India defence ties to counter 'coercive' power politics - ET Government"
   ],
   "category": "Digest",
   "language": "en",
   "voice_mode": "dual_host",
-  "date_label": "DEC 17, 2026 • TOP 5 NEWS",
-  "handle": "@kanagDailydose",
+  "date_label": "DEC 18, 2026 • TOP 5 NEWS",
+  "handle": "@VibePettige",
   "presenter": "fox",
   "desk_label": "INDIA DESK",
   "rate": "+5%",
-  "caption": "Catch up on today's top stories: IPL 2027 squad surprises, crude oil slumps, and actor Vijay's major vehicle distribution move! Which story caught your eye? Vote in our poll below! #IPL2027 #CrudeOil #Vijay #NewsUpdate",
+  "caption": "Catch up on today's top stories spanning gold rates, US-India trade talks, IPL auction updates, Asian tech markets, and EU defence ties! Which story caught your attention the most today? Comment 1, 2, 3, 4, or 5 below! Don't forget to like and subscribe! 🚀✨ #DailyNews #IndiaBrief #CurrentAffairs #VibePettige",
   "verification": {
     "verified": true,
-    "verified_at": "2026-12-17T06:37:04.843369+00:00",
+    "verified_at": "2026-12-18T06:01:24.140689+00:00",
     "notes": "Cross-checked across provided corroborated outlets.",
     "sources": [
       {
-        "name": "The Hindu",
-        "url": "https://www.thehindu.com/sport/cricket/punjab-kings-squad-ipl-auction-2027-full-list-of-players-bought-retained-and-more/article71822721.ece",
-        "checked": true
-      },
-      {
-        "name": "LiveMint",
-        "url": "https://www.livemint.com/news/world/crude-oil-hits-4-month-low-despite-west-asia-tensions-what-falling-prices-mean-for-india-s-economy-inflation-and-rupee-11797445072890.html",
+        "name": "Indian Express - India",
+        "url": "https://indianexpress.com/article/india/gold-rate-today-december-18-check-18-22-and-24-carat-gold-prices-in-chennai-mumbai-delhi-kolkata-and-other-cities-11010894/",
         "checked": true
       },
       {
         "name": "NDTV",
-        "url": "https://www.ndtv.com/india-news/vijay-to-give-123-mahindra-scorpios-to-mlas-dmk-calls-it-needless-financial-burden-12476297#publisher=newsstand",
+        "url": "https://news.google.com/rss/articles/CBMisgFBVV95cUxNcW9FT0NTUmFacDBUdnQ4elkyR09JWmxWU3lYS0wxNXpLekh3Y204dFlOQjNteG1Zb0ZTdGh6cGxHSklwMFg3UHl3SUxKQ2ZmZUp4eTNnRWhidGp6MTBxd0tsSzBlYVA0al9OcnVJaVRGeHJ4QVZoZWowa24tMVhPb0tKNlpneVlnVXBGU3ZHYzBvTjdLNGNPdjFtczFTaWdTX3R4RFRoc3NsMTNObWVfUjNR?oc=5",
+        "checked": true
+      },
+      {
+        "name": "The Hindu - Cricket",
+        "url": "https://www.thehindu.com/news/national/dry-spell-of-sporting-ties-ends-as-bangladesh-cricketers-set-to-return-to-ipl/article71824457.ece",
+        "checked": true
+      },
+      {
+        "name": "ET Markets",
+        "url": "https://economictimes.indiatimes.com/markets/us-stocks/news/global-market-today-asian-stocks-gain-on-ai-trade-bounce-bonds-drop/articleshow/136836527.cms",
+        "checked": true
+      },
+      {
+        "name": "ET Government",
+        "url": "https://news.google.com/rss/articles/CBMihgJBVV95cUxQb1JUSFpKdFdqU2tmemQ2bG1rWF9lelRta05sUjdOY1YzaE04WkYyVU4tMUZxNVhiTmY5WG9SU1ZINkQzWHRIUGJaOW42NXBldFQySGVnUmdVaVA4YU8zcVlRUTdhVEVHT3VXa05Db1E4Wmp6aWRRdDNnZnJaYWRtTUx5Zjc2U3JhdnZZSUtEMmFBZlNkc01zcEpabkhHZmlFdEZmUzVPWkNiVFk5WkVVTjlEUmJNc0hsdHRKbC1oeFYzZzVQbnZnWmhUNWxaN1lqdDQ5RXdLZE1MRW84QVB1X2RuNXFLY2k4eGplTGpTVEJJVXh3VUNkcHJTZVIxaVg3YXV6V1Z30gGLAkFVX3lxTE5lck1Mamh5NjJKTUpma1NHOFdOeEhoMzVFWDZ4QWV3Mk5LOHRmd093X01wUlM5Y1BRMmE1bzVTUXJfV1JBSmdQcV9aZGdFcVFMUnNMYUxQUllHdTk1elY1SDEtbjVaNzJ3ZC1RMlVYMFJOT2dSWFZPczJYWDBJV18wMG9Hck95czZJRXZoUW4wSGdjYUd6RjE5a0k1bzRtdEZhNHdES190U2ZqdGdEWDJZTmpIdnNVdUFMOTNMU19ZdTBVZWVabGh3YUNFYVBLa2xFSjRSOHdvVDdMeTh6M0ZoUEN1bUtNajdLY1M4SEJnSWdwSUtmUXhQbWFmTjVIZ0hyMENOLWE4VGpmMA?oc=5",
         "checked": true
       }
     ],
     "fact_checks": [
       {
-        "claim": "Punjab Kings signed Trent Boult for 5.20 crore and Akash Deep for 3.20 crore at the IPL 2027 auction.",
-        "confirmed_by": "The Hindu - Cricket"
+        "claim": "Gold prices slide over 1 percent with 18, 22, and 24 carat rates tracking lower across major Indian cities on December 18.",
+        "confirmed_by": "Indian Express & Times Now"
       },
       {
-        "claim": "Mumbai Indians finalized their squad during the IPL 2027 mini-auction held in Goa.",
-        "confirmed_by": "The Hindu - Cricket"
+        "claim": "Trump made bold assertions regarding an interim trade deal with India, prompting sharp domestic political reactions.",
+        "confirmed_by": "NDTV & Foreign Policy"
       },
       {
-        "claim": "Ben Stokes was signed by Kolkata Knight Riders at the IPL 2027 mini-auction.",
-        "confirmed_by": "BBC Sport & The Hindu"
+        "claim": "Four Bangladesh cricketers including Taskin Ahmed and Nahid Rana were added to the IPL 2027 auction shortlist.",
+        "confirmed_by": "The Hindu"
       },
       {
-        "claim": "Crude oil slid to a four-month low despite lingering West Asia tensions.",
-        "confirmed_by": "LiveMint - Business & Markets"
+        "claim": "Asian shares advanced following an AI tech bounce while bond markets and treasury yields experienced drops.",
+        "confirmed_by": "ET Markets"
       },
       {
-        "claim": "Actor-politician Vijay announced plans to distribute SUVs to 123 Tamil Nadu MLAs.",
-        "confirmed_by": "NDTV - India & Indian Express"
+        "claim": "EU Foreign Policy Chief Kallas urged closer EU-India defense cooperation to address coercive power politics.",
+        "confirmed_by": "ET Government & DD India"
       }
     ]
   },
   "scenes": [
     {
-      "tag": "SHORT PILL",
-      "headline": "FIVE BIG STORIES\nBREAKING RIGHT NOW",
-      "subtext": "From IPL auctions to major economic shifts",
-      "narration": "Five massive stories are breaking right now across cricket, markets, and politics!",
+      "tag": "FAST HOOK",
+      "headline": "FIVE BIG STORIES\nBREAKING NOW",
+      "subtext": "Your rapid December 18 news briefing",
+      "narration": "Five big stories breaking right now across India, business, and international sports!",
       "host": 0,
       "visual": "alert_plane",
       "media_mode": "studio_prop",
       "prop": "breaking_alert.png",
-      "ai_image_prompt": "",
-      "image_query": "",
       "mood": "alert",
       "sfx": "whoosh",
       "accent": "#FF453A",
@@ -79,171 +87,166 @@
       "stat_suffix": "",
       "stat_label": "TOP STORIES",
       "pop_lines": [
-        "IPL AUCTIONS",
-        "CRUDE SLUMP",
-        "VIJAY SUVs"
+        "GOLD PRICES DROP",
+        "US-INDIA TRADE DEALS",
+        "IPL CRICKET UPDATE"
       ],
-      "poll_options": []
+      "poll_options": [],
+      "ai_image_prompt": ""
     },
     {
-      "tag": "CRICKET UPDATE",
-      "headline": "PUNJAB KINGS RECRUITS\nBOULT & AKASH DEEP",
-      "subtext": "Strong 25-player squad unveiled for IPL 2027",
-      "narration": "Punjab Kings secured pace ace Trent Boult for five point two crores for the upcoming season.",
+      "tag": "MARKET WATCH",
+      "headline": "GOLD PRICES DIP\nACROSS CITIES",
+      "subtext": "18, 22 and 24 carat rates slide",
+      "narration": "Gold prices have dropped across major Indian cities today, extending weekly losses amidst global economic pressures.",
       "host": 1,
-      "visual": "cricket_ipl",
-      "media_mode": "studio_prop",
-      "prop": "cricket_ipl.png",
-      "ai_image_prompt": "",
-      "image_query": "",
-      "mood": "neutral",
-      "sfx": "ding",
-      "accent": "#FF453A",
-      "stat_target": 25,
-      "stat_suffix": "",
-      "stat_label": "SQUAD SIZE",
-      "pop_lines": [
-        "BOULT",
-        "AKASH DEEP",
-        "PBKS"
-      ],
-      "poll_options": []
-    },
-    {
-      "tag": "IPL AUCTION",
-      "headline": "MUMBAI INDIANS LOCK\nIN GOA AUCTION BUYS",
-      "subtext": "Full squad list updated following mini-auction",
-      "narration": "Mumbai Indians finalized their complete squad list during the intense mini-auction held in Goa.",
-      "host": 0,
-      "visual": "economy_chart",
-      "media_mode": "studio_prop",
-      "prop": "sports_trophy.png",
-      "ai_image_prompt": "",
-      "image_query": "",
-      "mood": "smirk",
-      "sfx": "pop",
-      "accent": "#FF453A",
-      "stat_target": 2027,
-      "stat_suffix": "",
-      "stat_label": "IPL SEASON",
-      "pop_lines": [
-        "MI SQUAD",
-        "GOA AUCTION",
-        "RETAINED"
-      ],
-      "poll_options": []
-    },
-    {
-      "tag": "BIG SIGNING",
-      "headline": "BEN STOKES TO KKR\nAND SHAI HOPE TO SRH",
-      "subtext": "Major overseas stars find new franchises",
-      "narration": "Ben Stokes has officially moved to Kolkata Knight Riders while Shai Hope joins Sunrisers Hyderabad.",
-      "host": 1,
-      "visual": "cricket_ipl",
-      "media_mode": "studio_prop",
-      "prop": "calendar_schedule.png",
-      "ai_image_prompt": "",
-      "image_query": "",
-      "mood": "neutral",
-      "sfx": "ding",
-      "accent": "#FF453A",
-      "stat_target": 2027,
-      "stat_suffix": "",
-      "stat_label": "AUCTION",
-      "pop_lines": [
-        "STOKES TO KKR",
-        "HOPE TO SRH",
-        "SLOTS FILLED"
-      ],
-      "poll_options": []
-    },
-    {
-      "tag": "MARKET SHIFT",
-      "headline": "CRUDE OIL SLUMPS TO\nA FOUR-MONTH LOW",
-      "subtext": "Falling prices ease pressure on India's inflation",
-      "narration": "Crude oil hit a four-month low, offering a much-needed breather for India's import bills and inflation.",
-      "host": 0,
       "visual": "economy_chart",
       "media_mode": "studio_prop",
       "prop": "economy_chart.png",
-      "ai_image_prompt": "",
-      "image_query": "",
+      "mood": "neutral",
+      "sfx": "pop",
+      "accent": "#34C759",
+      "stat_target": 24,
+      "stat_suffix": "K",
+      "stat_label": "CARAT GOLD",
+      "pop_lines": [
+        "CHENNAI MUMBAI DELHI",
+        "RATE CORRECTION",
+        "FED RATE CONCERNS"
+      ],
+      "poll_options": [],
+      "ai_image_prompt": ""
+    },
+    {
+      "tag": "GEOPOLITICS",
+      "headline": "TRUMP'S TRADE DEAL\nCLAIMS DRAW FOCUS",
+      "subtext": "Debate surges over tariff pledges",
+      "narration": "Donald Trump's recent assertions regarding a sweeping U.S. India trade agreement have sparked intense political debate back home.",
+      "host": 0,
+      "visual": "geo_globe",
+      "media_mode": "studio_prop",
+      "prop": "geo_globe.png",
+      "mood": "question",
+      "sfx": "ding",
+      "accent": "#007AFF",
+      "stat_target": 600,
+      "stat_suffix": "B",
+      "stat_label": "PLEDGE CLAIM",
+      "pop_lines": [
+        "INTERIM PACT",
+        "TARIFF DEBATE",
+        "POLITICAL STAKES"
+      ],
+      "poll_options": [],
+      "ai_image_prompt": ""
+    },
+    {
+      "tag": "IPL CRICKET",
+      "headline": "BANGLADESH STARS\nRETURN TO IPL",
+      "subtext": "Four players shortlisted for 2027",
+      "narration": "In cricket, a dry spell ends as four top Bangladesh players make the shortlist for the upcoming IPL auction.",
+      "host": 1,
+      "visual": "cricket_ipl",
+      "media_mode": "studio_prop",
+      "prop": "sports_trophy.png",
+      "mood": "smirk",
+      "sfx": "pop",
+      "accent": "#FF9500",
+      "stat_target": 4,
+      "stat_suffix": "",
+      "stat_label": "PLAYERS LISTED",
+      "pop_lines": [
+        "TASKIN AHMED",
+        "NAHID RANA",
+        "IPL AUCTION"
+      ],
+      "poll_options": [],
+      "ai_image_prompt": ""
+    },
+    {
+      "tag": "TECH & MARKETS",
+      "headline": "ASIAN MARKETS RISE\nON AI TECH BOOST",
+      "subtext": "Tech optimism lifts regional shares",
+      "narration": "Asian stocks ticked higher today, fueled by a renewed surge in artificial intelligence tech enthusiasm across major exchanges.",
+      "host": 0,
+      "visual": "counter",
+      "media_mode": "interactive",
+      "prop": "tech_cloud.png",
       "mood": "neutral",
       "sfx": "whoosh",
-      "accent": "#FF453A",
-      "stat_target": 4,
-      "stat_suffix": "M",
-      "stat_label": "LOW",
+      "accent": "#AF52DE",
+      "stat_target": 50,
+      "stat_suffix": "%",
+      "stat_label": "AI MOMENTUM",
       "pop_lines": [
-        "OIL DOWN",
-        "INFLATION",
-        "RUPEE"
+        "TECH BOUNCE",
+        "GLOBAL EQUITIES",
+        "BOND YIELDS SHIFT"
       ],
-      "poll_options": []
+      "poll_options": [],
+      "ai_image_prompt": ""
     },
     {
-      "tag": "POLITICS",
-      "headline": "VIJAY TO GIVE SUVS\nTO 123 TAMIL NADU MLAS",
-      "subtext": "DMK and Left parties opt out of vehicle offer",
-      "narration": "Actor Vijay announced plans to provide Mahindra Scorpios to MLAs, while DMK and Left parties opted out.",
+      "tag": "EU DIPLOMACY",
+      "headline": "EU CALLS FOR DEEPER\nINDIA DEFENCE TIES",
+      "subtext": "Countering coercive power politics",
+      "narration": "EU Foreign Policy Chief Kallas has urged stronger defense partnerships with India to effectively navigate modern geopolitical friction.",
       "host": 1,
-      "visual": "economy_chart",
+      "visual": "alert_plane",
       "media_mode": "studio_prop",
       "prop": "parliament_govt.png",
-      "ai_image_prompt": "",
-      "image_query": "",
-      "mood": "neutral",
+      "mood": "alert",
       "sfx": "ding",
-      "accent": "#FF453A",
-      "stat_target": 123,
+      "accent": "#5856D6",
+      "stat_target": 2,
       "stat_suffix": "",
-      "stat_label": "SUVS",
+      "stat_label": "ALLIED DEFENCE",
       "pop_lines": [
-        "MAHINDRA SCORPIO",
-        "DMK OPTS OUT",
-        "TN POLITICS"
+        "BRUSSELS TALKS",
+        "STRATEGIC PACT",
+        "GLOBAL SECURITY"
       ],
-      "poll_options": []
+      "poll_options": [],
+      "ai_image_prompt": ""
     },
     {
-      "tag": "POLL CTA",
-      "headline": "WHICH STORY SURPRISED\nYOU THE MOST?",
-      "subtext": "Vote now in our quick channel poll",
-      "narration": "Which of these major updates surprised you the most? Vote in our poll below!",
+      "tag": "POLL & CTA",
+      "headline": "COMMENT, LIKE\n& SUBSCRIBE NOW",
+      "subtext": "Cast your vote in the comments",
+      "narration": "Which of these top stories stood out to you the most? Comment your choice, one, two, or three, and hit like and subscribe!",
       "host": 0,
       "visual": "interactive_poll",
       "media_mode": "interactive",
-      "prop": "tech_cloud.png",
-      "ai_image_prompt": "",
-      "image_query": "",
+      "prop": "calendar_schedule.png",
       "mood": "question",
       "sfx": "boing",
-      "accent": "#FF453A",
+      "accent": "#FF2D55",
       "stat_target": 100,
       "stat_suffix": "%",
-      "stat_label": "ENGAGE",
+      "stat_label": "COMMUNITY VOTE",
       "pop_lines": [
-        "VOTE NOW",
-        "YOUR VOICE",
-        "COMMENT"
+        "DROP A COMMENT",
+        "LIKE & SUBSCRIBE",
+        "STAY TUNED"
       ],
       "poll_options": [
         {
           "key": "1",
-          "label": "IPL Auction & Stokes",
-          "pct": 45
+          "label": "Gold Rates",
+          "pct": 40
         },
         {
           "key": "2",
-          "label": "Crude Oil Slump",
-          "pct": 30
+          "label": "US-India Trade",
+          "pct": 35
         },
         {
           "key": "3",
-          "label": "Vijay SUV Gift",
+          "label": "IPL Cricket",
           "pct": 25
         }
-      ]
+      ],
+      "ai_image_prompt": ""
     }
   ],
   "voice": "en-IN-NeerjaExpressiveNeural"

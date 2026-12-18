@@ -32,6 +32,7 @@ from fetch_news import load_configured_topics, parse_topics_text  # noqa: E402
 from history_store import HistoryStore  # noqa: E402
 from media_fetcher import (  # noqa: E402
     _build_safe_ai_prompt,
+    is_video_asset,
     pick_best_image_with_vision,
     resolve_scene_image,
     resolve_unique_scene_image,
@@ -673,6 +674,137 @@ class V2PipelineTests(unittest.TestCase):
                 self.assertTrue(all_res["instagram"].startswith("FAILED"))
                 self.assertTrue(all_res["facebook"].startswith("PUBLISHED"))
                 self.assertTrue(all_res["youtube"].startswith("PUBLISHED"))
+
+    def test_option_a_video_clips_and_kinetic_motion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_vid = tmp_path / "nasa_demo.mp4"
+            fake_vid.write_bytes(b"\x00" * 12000)
+            self.assertTrue(is_video_asset(fake_vid))
+            self.assertFalse(is_video_asset(Path("assets/props/cricket_ipl.png")))
+
+            # Verify media_mode="video_clip" prioritizes public-domain video clip before fallback props
+            with patch("media_fetcher._fetch_public_video_clip", return_value=(fake_vid, "Video: NASA")):
+                p, c = resolve_scene_image(
+                    {"visual": "geo_globe", "media_mode": "video_clip", "prop": "science_space.png", "headline": "ISRO SATELLITE"},
+                    tmp_path,
+                )
+                self.assertEqual(p, fake_vid)
+                self.assertEqual(c, "Video: NASA")
+
+            # Verify kinetic renderer works cleanly with decoded B-roll frames list
+            wav_path = tmp_path / "a.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE)
+                wf.writeframes(np.zeros(SAMPLE_RATE, dtype=np.int16).tobytes())
+            broll_frames = [Image.new("RGB", (800, 380), (10 + i * 20, 60, 140)) for i in range(4)]
+            st = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+            st["scenes"] = st["scenes"][:2]
+            sas = [SceneAudio(0, 0.0, 0.5, [WordTiming("one", 0.05, 0.3)]), SceneAudio(1, 0.5, 0.5, [WordTiming("two", 0.55, 0.8)])]
+            out_mp4 = tmp_path / "kinetic.mp4"
+            with (
+                patch("renderer.resolve_scene_image", return_value=(fake_vid, "Video: NASA")),
+                patch("renderer._load_video_clip_frames", return_value=broll_frames),
+            ):
+                render_video(st, sas, 1.0, wav_path, out_mp4, voice_env=[0.6] * 35)
+            self.assertTrue(out_mp4.exists() and out_mp4.stat().st_size > 10_000)
+
+    def test_poll_includes_all_stories_and_renders_5_plus(self) -> None:
+        from llm_brain import _sanitize_story
+        from renderer import _draw_visual, _load_font
+        from PIL import ImageDraw
+
+        # Simulate a 5-story digest where LLM mistakenly output only 3 poll_options
+        raw_story = {
+            "title": "Top 5 Today",
+            "story_titles": [
+                "Gold Drops 3%",
+                "India AI Boom",
+                "UK Trade Talks",
+                "IPL Auction Fever",
+                "ISRO Launch Set",
+            ],
+            "scenes": [
+                {"tag": "HOOK", "headline": "5 BIG UPDATES", "narration": "Five stories.", "visual": "question_cta"},
+                {"tag": "MARKETS", "headline": "GOLD FALLS 3%", "narration": "Gold dipped.", "visual": "economy_chart"},
+                {"tag": "TECH", "headline": "INDIA AI BOOM", "narration": "AI grew.", "visual": "cloud_error"},
+                {"tag": "WORLD", "headline": "UK TRADE DEALS", "narration": "Talks open.", "visual": "geo_globe"},
+                {"tag": "IPL", "headline": "AUCTION RECORDS", "narration": "IPL teams bid.", "visual": "cricket_ipl"},
+                {"tag": "SPACE", "headline": "ISRO ROCKET SET", "narration": "Rocket ready.", "visual": "india_hubs"},
+                {
+                    "tag": "POLL",
+                    "headline": "COMMENT YOUR PICK!",
+                    "subtext": "Like & Subscribe",
+                    "narration": "Comment 1 to 5 and hit like and subscribe.",
+                    "visual": "interactive_poll",
+                    "poll_options": [
+                        {"key": "1", "label": "Gold Fall", "pct": 40},
+                        {"key": "2", "label": "AI Boom", "pct": 35},
+                        {"key": "3", "label": "Trade Deals", "pct": 25},
+                    ],
+                },
+            ],
+        }
+        cleaned = _sanitize_story(raw_story, handle="@test")
+        poll_scene = cleaned["scenes"][-1]
+        self.assertEqual(len(poll_scene["poll_options"]), 5)
+        self.assertEqual([o["key"] for o in poll_scene["poll_options"]], ["1", "2", "3", "4", "5"])
+        self.assertEqual(sum(o["pct"] for o in poll_scene["poll_options"]), 100)
+
+        # Smoke-draw both 5-option (1-col) and 7-option (2-col) interactive_poll layouts
+        fonts = {
+            "poll": _load_font("segoeuib.ttf", 29),
+            "small_bold": _load_font("segoeuib.ttf", 24),
+            "stat": _load_font("segoeuib.ttf", 90),
+            "badge": _load_font("segoeuib.ttf", 34),
+        }
+        for count in (5, 7):
+            img = Image.new("RGBA", (1080, 900), (12, 18, 34, 255))
+            draw = ImageDraw.Draw(img)
+            opts = [{"key": str(i + 1), "label": f"News Story {i + 1}", "pct": 14} for i in range(count)]
+            _draw_visual(draw, "interactive_poll", 540, 250, 2.2, 4.0, (255, 69, 58), {"poll_options": opts}, fonts)
+
+        # Verify Hindi (Indic) poll options emit PollOption ASS events and render cleanly
+        from ass_captions import build_ass_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            hi_story = {
+                "title": "आज की 5 खबरें",
+                "language": "hi",
+                "presenter": "fox",
+                "scenes": [
+                    {
+                        "tag": "आपकी राय",
+                        "headline": "कमेंट में बताएं!",
+                        "subtext": "लाइक और सब्सक्राइब करें",
+                        "narration": "अपनी पसंद कमेंट करें।",
+                        "visual": "interactive_poll",
+                        "media_mode": "interactive",
+                        "accent": "#FF453A",
+                        "poll_options": [
+                            {"key": "1", "label": "सोने के दाम गिरे", "pct": 28},
+                            {"key": "2", "label": "भारत AI प्रगति", "pct": 24},
+                            {"key": "3", "label": "ब्रिटेन व्यापार", "pct": 19},
+                            {"key": "4", "label": "आईपीएल नीलामी", "pct": 16},
+                            {"key": "5", "label": "इसरो मिशन", "pct": 13},
+                        ],
+                    }
+                ],
+            }
+            hi_ass = build_ass_file(
+                hi_story,
+                [SceneAudio(0, 0.0, 2.5, [WordTiming("कमेंट", 0.2, 0.6), WordTiming("करें", 0.7, 1.1)])],
+                tmp_path / "poll_hi.ass",
+                use_ass_headlines=True,
+                has_presenter=True,
+            )
+            ass_content = hi_ass.read_text(encoding="utf-8-sig")
+            self.assertIn("Style: PollOption,Nirmala UI", ass_content)
+            self.assertIn("सोने के दाम गिरे", ass_content)
+            self.assertIn("इसरो मिशन", ass_content)
 
 
 if __name__ == "__main__":

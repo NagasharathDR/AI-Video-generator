@@ -13,10 +13,10 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from ass_captions import build_ass_file
+from ass_captions import build_ass_file, compute_poll_layout
 from audio_engine import SceneAudio, WordTiming, normalize_language
 from character import render_fox_anchor
-from media_fetcher import resolve_scene_image, resolve_unique_scene_image
+from media_fetcher import is_video_asset, resolve_scene_image, resolve_unique_scene_image
 
 WIDTH = 1080
 HEIGHT = 1920
@@ -55,6 +55,14 @@ def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
 def _ease_out_cubic(x: float) -> float:
     x = max(0.0, min(1.0, x))
     return 1.0 - (1.0 - x) ** 3
+
+
+def _ease_out_back(x: float) -> float:
+    """Overshoot spring easing for punchy broadcast UI entrances."""
+    x = max(0.0, min(1.0, x))
+    c1 = 1.70158
+    c3 = c1 + 1.0
+    return 1.0 + c3 * ((x - 1.0) ** 3) + c1 * ((x - 1.0) ** 2)
 
 
 def _build_base_background() -> np.ndarray:
@@ -99,6 +107,7 @@ def _draw_visual(
     accent: Tuple[int, int, int],
     scene: dict,
     fonts: Dict[str, ImageFont.FreeTypeFont],
+    use_ass_text: bool = False,
 ) -> None:
     """Draw animated vector-style centerpiece graphics for a scene."""
     enter = _ease_out_cubic(min(1.0, t_scene / 0.45))
@@ -165,24 +174,26 @@ def _draw_visual(
         draw.text((ox, ty + 4), "!", font=fonts["badge"], fill=(15, 20, 32, 255), anchor="mm")
 
     elif visual == "counter":
-        # Animated numeric counter + circular progress sweep
+        # Animated numeric counter with overshoot pop + glowing circular sweep
         target = int(scene.get("stat_target", 287))
         suffix = str(scene.get("stat_suffix", ""))
         label = str(scene.get("stat_label", ""))
-        prog = _ease_out_cubic(min(1.0, t_scene / max(0.8, scene_dur * 0.55)))
+        prog = _ease_out_cubic(min(1.0, t_scene / max(0.75, scene_dur * 0.50)))
+        pop_bounce = _ease_out_back(min(1.0, t_scene / 0.48))
         val = int(round(target * prog))
-        # Arc sweep
-        arc_r = 132
+        arc_r = int(126 + 8 * pop_bounce)
         draw.arc(
             [cx - arc_r, cy - arc_r, cx + arc_r, cy + arc_r],
             start=-90,
             end=-90 + int(360 * prog),
             fill=(*accent, 255),
-            width=12,
+            width=14,
         )
         draw.text((cx, cy), f"{val:,}{suffix}", font=fonts["stat"], fill=(255, 255, 255, 255), anchor="mm")
         if label:
-            draw.text((cx, cy + 166), label, font=fonts["small_bold"], fill=(*accent, 255), anchor="mm")
+            draw.rounded_rectangle([cx - 140, cy + 148, cx + 140, cy + 184], radius=18, fill=(*accent, 45), outline=(*accent, 180), width=2)
+            if not use_ass_text or str(label).isascii():
+                draw.text((cx, cy + 166), label, font=fonts["small_bold"], fill=(255, 230, 140, 255), anchor="mm")
 
     elif visual == "india_hubs":
         # Connected network hubs: DEL, BOM, BLR with animated signal pulses
@@ -230,13 +241,13 @@ def _draw_visual(
         gap = 18
         start_y = cy - ((len(items) * row_h + max(0, len(items) - 1) * gap) // 2)
         for idx, text in enumerate(items[:3]):
-            delay = idx * 0.45
-            pop_p = _ease_out_cubic(max(0.0, min(1.0, (t_scene - delay) / 0.35)))
+            delay = idx * 0.35
+            pop_p = _ease_out_back(max(0.0, min(1.0, (t_scene - delay) / 0.38)))
             if pop_p <= 0.02:
                 continue
-            y0 = start_y + idx * (row_h + gap) + int((1.0 - pop_p) * 28)
+            y0 = start_y + idx * (row_h + gap) + int((1.0 - pop_p) * 32)
             x0 = cx - card_w // 2
-            alpha = int(245 * pop_p)
+            alpha = min(255, max(0, int(245 * min(1.0, pop_p))))
             draw.rounded_rectangle(
                 [x0, y0, x0 + card_w, y0 + row_h],
                 radius=22,
@@ -246,52 +257,115 @@ def _draw_visual(
             )
             # Status dot
             draw.ellipse([x0 + 24, y0 + row_h // 2 - 9, x0 + 42, y0 + row_h // 2 + 9], fill=(*accent, alpha))
-            draw.text((x0 + 62, y0 + row_h // 2), text, font=fonts["poll"], fill=(255, 255, 255, alpha), anchor="lm")
+            if not use_ass_text or str(text).isascii():
+                draw.text((x0 + 62, y0 + row_h // 2), text, font=fonts["poll"], fill=(255, 255, 255, alpha), anchor="lm")
 
     elif visual == "interactive_poll":
-        # Animated interactive A / B / C poll options with filling vote bars
-        options = scene.get(
-            "poll_options",
-            [
-                {"key": "A", "label": "Trust the Cloud", "pct": 14},
-                {"key": "B", "label": "Samosas + Train", "pct": 62},
-                {"key": "C", "label": "Check Wi-Fi First", "pct": 24},
-            ],
-        )
-        card_w = 760
-        row_h = 74
-        gap = 16
-        start_y = cy - ((len(options) * row_h + max(0, len(options) - 1) * gap) // 2)
-        for idx, opt in enumerate(options[:3]):
-            delay = idx * 0.35
-            pop_p = _ease_out_cubic(max(0.0, min(1.0, (t_scene - delay) / 0.35)))
-            fill_p = _ease_out_cubic(max(0.0, min(1.0, (t_scene - delay - 0.25) / 0.75)))
+        # Animated interactive poll displaying ALL covered stories (1..N) + CTA pill
+        options = list(
+            scene.get(
+                "poll_options",
+                [
+                    {"key": "1", "label": "Story 1", "pct": 28},
+                    {"key": "2", "label": "Story 2", "pct": 24},
+                    {"key": "3", "label": "Story 3", "pct": 19},
+                    {"key": "4", "label": "Story 4", "pct": 16},
+                    {"key": "5", "label": "Story 5", "pct": 13},
+                ],
+            )
+        )[:10]
+        lay = compute_poll_layout(len(options), cx=cx, cy=cy)
+        n_opts = lay["n_opts"]
+        use_two_cols = lay["use_two_cols"]
+        n_rows = lay["n_rows"]
+        box_w = lay["box_w"]
+        col_gap = lay["col_gap"]
+        row_h = lay["row_h"]
+        gap_y = lay["gap_y"]
+        badge_w = lay["badge_w"]
+        lbl_offset = lay["lbl_offset"]
+        pct_pad = lay["pct_pad"]
+        cta_h = lay["cta_h"]
+        grid_h = lay["grid_h"]
+        start_y = lay["start_y"]
+        grid_x0 = lay["grid_x0"]
+        lbl_font = fonts["small_bold"] if use_two_cols else fonts["poll"]
+
+        for idx, opt in enumerate(options):
+            delay = min(1.1, idx * 0.16)
+            pop_p = _ease_out_back(max(0.0, min(1.0, (t_scene - delay) / 0.32)))
+            fill_p = _ease_out_cubic(max(0.0, min(1.0, (t_scene - delay - 0.20) / 0.65)))
             if pop_p <= 0.02:
                 continue
-            y0 = start_y + idx * (row_h + gap) + int((1.0 - pop_p) * 22)
-            x0 = cx - card_w // 2
+            col_i = idx // n_rows if use_two_cols else 0
+            row_i = idx % n_rows if use_two_cols else idx
+            x0 = grid_x0 + col_i * (box_w + col_gap)
+            y0 = start_y + row_i * (row_h + gap_y) + int((1.0 - min(1.0, pop_p)) * 18)
+
             draw.rounded_rectangle(
-                [x0, y0, x0 + card_w, y0 + row_h],
-                radius=20,
+                [x0, y0, x0 + box_w, y0 + row_h],
+                radius=18 if row_h >= 56 else 14,
                 fill=(22, 30, 52, 235),
                 outline=(*accent, 180),
                 width=2,
             )
             # Animated vote fill bar
-            pct = int(opt.get("pct", 33))
-            bar_w = int((card_w - 8) * (pct / 100.0) * fill_p)
-            if bar_w > 18:
+            pct = int(opt.get("pct", max(5, 100 // max(1, n_opts))))
+            bar_w = int((box_w - 8) * (pct / 100.0) * fill_p)
+            if bar_w > 16:
                 draw.rounded_rectangle(
                     [x0 + 4, y0 + 4, x0 + 4 + bar_w, y0 + row_h - 4],
-                    radius=16,
+                    radius=14 if row_h >= 56 else 11,
                     fill=(*accent, 85),
                 )
-            # Key badge (A / B / C)
-            draw.rounded_rectangle([x0 + 14, y0 + 13, x0 + 62, y0 + row_h - 13], radius=12, fill=(*accent, 240))
-            draw.text((x0 + 38, y0 + row_h // 2), str(opt["key"]), font=fonts["small_bold"], fill=(12, 16, 28, 255), anchor="mm")
-            draw.text((x0 + 82, y0 + row_h // 2), str(opt["label"]), font=fonts["poll"], fill=(255, 255, 255, 255), anchor="lm")
+            # Key badge (1..N)
+            pad_v = 8 if row_h >= 56 else 6
+            draw.rounded_rectangle(
+                [x0 + 10, y0 + pad_v, x0 + 10 + badge_w, y0 + row_h - pad_v],
+                radius=10,
+                fill=(*accent, 240),
+            )
+            draw.text(
+                (x0 + 10 + badge_w // 2, y0 + row_h // 2),
+                str(opt.get("key", idx + 1)),
+                font=fonts["small_bold"],
+                fill=(12, 16, 28, 255),
+                anchor="mm",
+            )
+            # Non-Latin labels are rendered via libass for proper Indic shaping when use_ass_text=True
+            lbl_txt = str(opt.get("label", f"Story {idx + 1}"))
+            if not use_ass_text:
+                max_lbl_w = box_w - lbl_offset - pct_pad
+                while len(lbl_txt) > 4 and draw.textbbox((0, 0), lbl_txt, font=lbl_font)[2] > max_lbl_w:
+                    lbl_txt = lbl_txt[:-2].rstrip() + "…"
+                draw.text((x0 + lbl_offset, y0 + row_h // 2), lbl_txt, font=lbl_font, fill=(255, 255, 255, 255), anchor="lm")
             if fill_p > 0.05:
-                draw.text((x0 + card_w - 24, y0 + row_h // 2), f"{int(pct * fill_p)}%", font=fonts["small_bold"], fill=(255, 214, 10, 255), anchor="rm")
+                draw.text((x0 + box_w - 16, y0 + row_h // 2), f"{int(pct * fill_p)}%", font=fonts["small_bold"], fill=(255, 214, 10, 255), anchor="rm")
+
+        # Bottom CTA pill: Comment all options (1..N) + Like & Subscribe
+        cta_p = _ease_out_back(max(0.0, min(1.0, (t_scene - 0.65) / 0.38)))
+        if cta_p > 0.05:
+            cta_y = start_y + grid_h + 10
+            cta_alpha = min(255, int(240 * min(1.0, cta_p)))
+            if n_opts <= 4:
+                keys_str = " / ".join(str(o.get("key", i + 1)) for i, o in enumerate(options))
+                cta_text = f"COMMENT {keys_str}  •  LIKE & SUBSCRIBE"
+            else:
+                cta_text = f"COMMENT 1 TO {n_opts}  •  LIKE & SUBSCRIBE"
+            draw.rounded_rectangle(
+                [cx - 330, cta_y, cx + 330, cta_y + cta_h],
+                radius=cta_h // 2,
+                fill=(22, 28, 50, cta_alpha),
+                outline=(255, 214, 10, cta_alpha),
+                width=2,
+            )
+            draw.text(
+                (cx, cta_y + cta_h // 2),
+                cta_text,
+                font=fonts["small_bold"],
+                fill=(255, 224, 90, cta_alpha),
+                anchor="mm",
+            )
 
     elif visual == "cricket_ipl":
         # Animated cricket bat swing + spinning red leather ball + gold rupee coins
@@ -335,23 +409,29 @@ def _draw_visual(
             draw.ellipse([px0 - 9, py0 - 9, px0 + 9, py0 + 9], fill=(*accent, 255), outline=(255, 255, 255, 230), width=2)
 
     elif visual == "economy_chart":
-        # Animated rising/pulsing 5-bar chart + glowing trend line
-        heights = [46, 74, 58, 98, 128]
+        # Multi-layer animated market bars + subtle grid + glowing bull trend line
+        heights = [42, 68, 54, 92, 78, 128]
         bar_w = 24
         gap = 14
-        base_y = cy + 68
+        base_y = cy + 72
         start_x = cx - ((len(heights) * bar_w + (len(heights) - 1) * gap) // 2)
-        grow = _ease_out_cubic(min(1.0, t_scene / 0.7))
+        total_w = len(heights) * (bar_w + gap) - gap
+        for grid_y in (base_y - 40, base_y - 80, base_y - 120):
+            draw.line([(start_x - 10, grid_y), (start_x + total_w + 10, grid_y)], fill=(255, 255, 255, 28), width=2)
+        grow = _ease_out_cubic(min(1.0, t_scene / 0.65))
         pts = []
         for bi, h in enumerate(heights):
-            bh = int((h + math.sin(t_scene * 4.0 + bi) * 5) * grow)
+            bh = int((h + math.sin(t_scene * 4.2 + bi * 0.8) * 6) * grow)
             bx0 = start_x + bi * (bar_w + gap)
-            draw.rounded_rectangle([bx0, base_y - bh, bx0 + bar_w, base_y], radius=6, fill=(*accent, 215))
+            bar_col = (48, 209, 88, 225) if bi in (1, 3, 5) else (*accent, 210)
+            draw.rounded_rectangle([bx0, base_y - bh, bx0 + bar_w, base_y], radius=6, fill=bar_col)
             pts.append((bx0 + bar_w // 2, base_y - bh - 12))
         if len(pts) >= 2:
             draw.line(pts, fill=(255, 214, 10, 245), width=5)
+            for px_p, py_p in pts:
+                draw.ellipse([px_p - 5, py_p - 5, px_p + 5, py_p + 5], fill=(255, 245, 190, 255))
             lx, ly = pts[-1]
-            draw.polygon([(lx + 10, ly - 10), (lx - 8, ly - 8), (lx + 6, ly + 8)], fill=(255, 214, 10, 255))
+            draw.polygon([(lx + 12, ly - 10), (lx - 8, ly - 8), (lx + 6, ly + 8)], fill=(255, 214, 10, 255))
 
     else:
         # question_cta / generic badge
@@ -385,10 +465,50 @@ def _make_rounded_mask(w: int, h: int, radius: int = 28) -> Image.Image:
     return mask
 
 
+def _load_video_clip_frames(
+    vid_path: Path,
+    ffmpeg_exe: str,
+    box_w: int = 800,
+    box_h: int = 380,
+    clip_fps: int = 15,
+    max_sec: float = 6.0,
+) -> List[Image.Image]:
+    """Decode a short public-domain B-roll clip into compact RGB frames via FFmpeg."""
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-i",
+        str(vid_path),
+        "-t",
+        str(max_sec),
+        "-r",
+        str(clip_fps),
+        "-vf",
+        f"scale={box_w}:{box_h}:force_original_aspect_ratio=increase,crop={box_w}:{box_h}",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, check=True, timeout=25)
+    except Exception:
+        return []
+    frame_bytes = box_w * box_h * 3
+    raw = proc.stdout
+    count = len(raw) // frame_bytes
+    frames: List[Image.Image] = []
+    for i in range(count):
+        chunk = raw[i * frame_bytes : (i + 1) * frame_bytes]
+        frames.append(Image.frombytes("RGB", (box_w, box_h), chunk))
+    return frames
+
+
 def _draw_ken_burns_photo(
     overlay: Image.Image,
     draw: ImageDraw.ImageDraw,
-    src_img: Image.Image,
+    src_media: Image.Image | List[Image.Image],
     mask: Image.Image,
     cx: int,
     top_y: int,
@@ -397,9 +517,15 @@ def _draw_ken_burns_photo(
     accent: Tuple[int, int, int],
     credit: str = "",
     font_small: ImageFont.FreeTypeFont | None = None,
+    voice_energy: float = 0.0,
 ) -> None:
-    """Render an animated Ken Burns zoom/pan rounded photo frame inside the scene card."""
+    """Render an animated Ken Burns still OR looping B-roll video with floating parallax glow."""
     card_w, card_h = mask.size
+    if isinstance(src_media, list) and src_media:
+        f_idx = int((t_scene * 15.0) % len(src_media))
+        src_img = src_media[f_idx]
+    else:
+        src_img = src_media  # type: ignore[assignment]
     sw, sh = src_img.size
     prog = min(1.0, max(0.0, t_scene / max(1.0, scene_dur)))
     zoom = 1.0 + 0.11 * prog
@@ -409,12 +535,18 @@ def _draw_ken_burns_photo(
     pan_y = int((sh - ch) * (0.52 - 0.08 * prog))
     cropped = src_img.crop((pan_x, pan_y, pan_x + cw, pan_y + ch)).resize((card_w, card_h), Image.Resampling.BILINEAR)
 
+    float_y = int(math.sin(t_scene * 2.8) * 4)
+    y_pos = top_y + float_y
     x0 = cx - card_w // 2
-    overlay.paste(cropped, (x0, top_y), mask)
-    draw.rounded_rectangle([x0, top_y, x0 + card_w, top_y + card_h], radius=28, outline=(*accent, 210), width=4)
+    # Voice-reactive outer rim halo
+    rim_alpha = min(255, int(185 + 65 * max(0.0, min(1.0, voice_energy))))
+    draw.rounded_rectangle([x0 - 4, y_pos - 4, x0 + card_w + 4, y_pos + card_h + 4], radius=30, outline=(*accent, int(rim_alpha * 0.45)), width=4)
+    overlay.paste(cropped, (x0, y_pos), mask)
+    draw.rounded_rectangle([x0, y_pos, x0 + card_w, y_pos + card_h], radius=28, outline=(*accent, rim_alpha), width=4)
     if credit and font_small is not None:
-        draw.rounded_rectangle([x0 + card_w - 176, top_y + card_h - 38, x0 + card_w - 12, top_y + card_h - 10], radius=10, fill=(10, 14, 26, 200))
-        draw.text((x0 + card_w - 94, top_y + card_h - 24), credit, font=font_small, fill=(215, 225, 240, 225), anchor="mm")
+        badge_w = min(260, max(176, len(credit) * 11 + 32))
+        draw.rounded_rectangle([x0 + card_w - badge_w, y_pos + card_h - 38, x0 + card_w - 12, y_pos + card_h - 10], radius=10, fill=(10, 14, 26, 210))
+        draw.text((x0 + card_w - (badge_w + 12) // 2, y_pos + card_h - 24), credit, font=font_small, fill=(215, 225, 240, 235), anchor="mm")
 
 
 def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int) -> List[str]:
@@ -518,11 +650,13 @@ def render_video(
     scenes = story["scenes"]
     total_frames = int(math.ceil(total_duration * FPS))
 
+    out_mp4 = out_mp4.resolve()
     ass_rel = Path("_work") / "captions.ass"
     ass_path = out_mp4.parent / ass_rel
     lang = normalize_language(story.get("language", "en"))
     use_ass_headlines = lang != "en"
-    build_ass_file(story, scene_audios, ass_path, use_ass_headlines=use_ass_headlines)
+    has_presenter = story.get("presenter", "fox") != "none"
+    build_ass_file(story, scene_audios, ass_path, use_ass_headlines=use_ass_headlines, has_presenter=has_presenter)
 
     ffmpeg_exe = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -545,7 +679,7 @@ def render_video(
         "-i",
         "-",
         "-i",
-        str(mixed_wav),
+        str(mixed_wav.resolve()),
         "-vf",
         ass_filter,
         "-c:v",
@@ -594,8 +728,8 @@ def render_video(
         for _ in range(16)
     ]
 
-    # Preload photos / AI visuals / bundled studio props concurrently BEFORE spawning FFmpeg, then deduplicate
-    scene_media: Dict[int, Tuple[Image.Image, str]] = {}
+    # Preload photos / B-roll video clips / bundled studio props concurrently BEFORE spawning FFmpeg
+    scene_media: Dict[int, Tuple[Image.Image | List[Image.Image], str]] = {}
     photo_mask = _make_rounded_mask(720, 336, radius=28)
     work_dir = out_mp4.parent / "_work"
 
@@ -627,7 +761,12 @@ def render_video(
         else:
             used_paths.add(resolved_key)
         try:
-            scene_media[s_idx] = (_prepare_ken_burns_source(img_path, 800, 380), credit)
+            if is_video_asset(img_path):
+                vframes = _load_video_clip_frames(img_path, ffmpeg_exe, 800, 380)
+                if vframes:
+                    scene_media[s_idx] = (vframes, credit)
+            else:
+                scene_media[s_idx] = (_prepare_ken_burns_source(img_path, 800, 380), credit)
         except Exception:
             pass
 
@@ -664,9 +803,12 @@ def render_video(
         overlay = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
 
-        # Sweeping broadcast spotlight beams & drifting ambient particles
-        beam_shift = int(math.sin(t * 0.85) * 140)
-        draw.polygon([(220 + beam_shift, 0), (460 + beam_shift, 0), (880, 1280), (540, 1280)], fill=(*accent, 14))
+        # Dual sweeping broadcast spotlight beams + host-reactive ambient particles
+        host_shift = -70 if (int(sc.get("host", sa.index % 2)) % 2 == 0) else 70
+        beam_shift = int(math.sin(t * 0.85) * 140) + host_shift
+        beam_shift2 = int(math.cos(t * 0.65) * 120) - host_shift
+        draw.polygon([(220 + beam_shift, 0), (460 + beam_shift, 0), (880, 1280), (540, 1280)], fill=(*accent, 16))
+        draw.polygon([(600 + beam_shift2, 0), (780 + beam_shift2, 0), (520, 1280), (260, 1280)], fill=(0, 212, 255, 10))
         for px_0, py_0, speed, pr in particles:
             py_cur = int((py_0 - t * speed) % HEIGHT)
             px_cur = int(px_0 + math.sin(t * 1.4 + py_0 * 0.01) * 14)
@@ -721,13 +863,14 @@ def render_video(
         if not use_ass_headlines:
             draw.text((WIDTH // 2, ty0 + 27), tag_text, font=fonts["tag"], fill=(12, 16, 28, 255), anchor="mm")
 
-        # Center visual: Ken Burns real photo / studio prop when available, else vector graphic
+        # Center visual: Ken Burns photo / looping B-roll video / studio prop or kinetic vector card
+        mouth_open = voice_env[frame_idx] if (voice_env and frame_idx < len(voice_env)) else 0.0
         if sa.index in scene_media:
             src_img, credit = scene_media[sa.index]
             _draw_ken_burns_photo(
                 overlay=overlay,
                 draw=draw,
-                src_img=src_img,
+                src_media=src_img,
                 mask=photo_mask,
                 cx=WIDTH // 2,
                 top_y=card_top + (108 if has_presenter else 128),
@@ -736,6 +879,7 @@ def render_video(
                 accent=accent,
                 credit=credit,
                 font_small=fonts["small_bold"],
+                voice_energy=mouth_open,
             )
         else:
             _draw_visual(
@@ -748,6 +892,7 @@ def render_video(
                 accent=accent,
                 scene=sc,
                 fonts=fonts,
+                use_ass_text=use_ass_headlines,
             )
 
         # Headline & Subtext (rendered in Pillow for English; rendered via libass for Indic shaping)
@@ -765,7 +910,6 @@ def render_video(
                 sy += 46
 
         # Animated cartoon presenter at news desk + flanking studio waveform bars
-        mouth_open = voice_env[frame_idx] if (voice_env and frame_idx < len(voice_env)) else 0.0
         if has_presenter:
             tag_upper = tag_text.upper()
             default_mood = "question" if "?" in tag_upper else ("alert" if "BREAKING" in tag_upper or "IMPACT" in tag_upper else "neutral")
@@ -817,7 +961,12 @@ def render_video(
             composed.save(preview_dir / f"preview_{preview_idx}.png")
             preview_idx += 1
 
-        proc.stdin.write(composed.tobytes())
+        try:
+            proc.stdin.write(composed.tobytes())
+        except OSError as exc:
+            log_fh.close()
+            err_tail = ffmpeg_log.read_text(encoding="utf-8", errors="ignore")[-1200:]
+            raise RuntimeError(f"FFmpeg pipe closed early ({exc}): {err_tail}") from exc
         if progress_cb is not None and total_frames > 0:
             pct = int(((frame_idx + 1) * 100) / total_frames)
             if pct >= next_pct:
