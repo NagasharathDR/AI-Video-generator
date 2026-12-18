@@ -35,24 +35,38 @@ def main() -> None:
     class _CallbackHandler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path != "/callback":
+                self.send_response(204)
+                self.end_headers()
+                return
             qs = urllib.parse.parse_qs(parsed.query)
             if "code" in qs:
                 result["code"] = qs["code"][0]
                 msg = b"<h2>YouTube authorization complete! You can close this tab and return to your terminal.</h2>"
                 self.send_response(200)
-            else:
-                result["error"] = qs.get("error", ["unknown"])[0]
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(msg)
+                done.set()
+            elif "error" in qs:
+                result["error"] = qs["error"][0]
                 msg = f"<h2>Authorization failed: {result['error']}</h2>".encode("utf-8")
                 self.send_response(400)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(msg)
-            done.set()
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(msg)
+                done.set()
+            else:
+                self.send_response(400)
+                self.end_headers()
 
         def log_message(self, *_args: object) -> None:
             return
 
-    server = http.server.HTTPServer(("127.0.0.1", REDIRECT_PORT), _CallbackHandler)
+    class _ReusableHTTPServer(http.server.HTTPServer):
+        allow_reuse_address = True
+
+    server = _ReusableHTTPServer(("127.0.0.1", REDIRECT_PORT), _CallbackHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     auth_params = urllib.parse.urlencode(

@@ -39,24 +39,73 @@ def _get_json(url: str, timeout: int = 20) -> dict:
         raise RuntimeError(f"Meta Graph API HTTP {exc.code}: {detail}") from exc
 
 
-def _upload_binary_rupload(upload_uri: str, video_bytes: bytes, access_token: str) -> dict:
-    req = urllib.request.Request(
-        upload_uri,
-        data=video_bytes,
-        headers={
-            "Authorization": f"OAuth {access_token}",
-            "offset": "0",
-            "file_size": str(len(video_bytes)),
-            "Content-Type": "application/octet-stream",
-        },
-        method="POST",
-    )
+def _query_rupload_offset(upload_uri: str, access_token: str) -> int | None:
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="ignore")[:350]
-        raise RuntimeError(f"Meta rupload binary failed HTTP {exc.code}: {detail}") from exc
+        req = urllib.request.Request(
+            upload_uri,
+            headers={"Authorization": f"OAuth {access_token}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if "offset" in data:
+                return int(data["offset"])
+    except Exception:
+        pass
+    return None
+
+
+def _upload_binary_rupload(
+    upload_uri: str,
+    video_bytes: bytes,
+    access_token: str,
+    content_type: str = "application/octet-stream",
+    chunk_size: int = 524_288,
+) -> dict:
+    """Upload MP4 bytes in 512 KB chunks with retry/resume on transient socket resets."""
+    total_size = len(video_bytes)
+    offset = 0
+    last_resp: dict = {"success": True}
+    while offset < total_size or total_size == 0:
+        chunk = video_bytes[offset : offset + chunk_size]
+        req = urllib.request.Request(
+            upload_uri,
+            data=chunk,
+            headers={
+                "Authorization": f"OAuth {access_token}",
+                "offset": str(offset),
+                "file_size": str(total_size),
+                "Content-Type": content_type,
+            },
+            method="POST",
+        )
+        resumed_at_srv = False
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    last_resp = json.loads(resp.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode(errors="ignore")[:350]
+                if exc.code >= 500 and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise RuntimeError(f"Meta rupload binary failed HTTP {exc.code}: {detail}") from exc
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+                if attempt >= 2:
+                    raise RuntimeError(f"Meta rupload network failed at offset={offset}: {exc}") from exc
+                time.sleep(1.5 * (attempt + 1))
+                srv_off = _query_rupload_offset(upload_uri, access_token)
+                if srv_off is not None and srv_off > offset:
+                    offset = srv_off
+                    resumed_at_srv = True
+                    break
+
+        if total_size == 0:
+            break
+        if not resumed_at_srv:
+            offset += len(chunk)
+    return last_resp
 
 
 def publish_instagram_reel(
@@ -65,7 +114,7 @@ def publish_instagram_reel(
     ig_user_id: str,
     access_token: str,
     poll_interval: float = 4.0,
-    max_polls: int = 25,
+    max_polls: int = 35,
 ) -> str:
     """Publish local MP4 to Instagram Reels via resumable container upload + publish."""
     ver = _graph_version()
@@ -88,9 +137,22 @@ def publish_instagram_reel(
         raise RuntimeError(f"Instagram container init failed: {init_res}")
 
     # 2) Upload local video bytes to rupload.facebook.com
-    up_res = _upload_binary_rupload(upload_uri, video_path.read_bytes(), access_token)
-    if not up_res.get("success", True):
-        raise RuntimeError(f"Instagram binary upload rejected: {up_res}")
+    # Meta's ig-api-upload edge occasionally throws HTTP 400 ProcessingFailedError after ~35-40s
+    # even when bytes finished arriving and container continues processing to FINISHED asynchronously.
+    rupload_err = ""
+    try:
+        up_res = _upload_binary_rupload(
+            upload_uri,
+            video_path.read_bytes(),
+            access_token,
+            content_type="video/mp4",
+        )
+        if not up_res.get("success", True):
+            raise RuntimeError(f"Instagram binary upload rejected: {up_res}")
+    except RuntimeError as exc:
+        if "ProcessingFailedError" not in str(exc):
+            raise
+        rupload_err = str(exc)
 
     # 3) Poll container status until FINISHED
     status_code = ""
@@ -101,10 +163,12 @@ def publish_instagram_reel(
         if status_code == "FINISHED":
             break
         if status_code in ("ERROR", "EXPIRED"):
-            raise RuntimeError(f"Instagram processing failed ({status_code}): {st}")
+            extra = f" | rupload_err={rupload_err}" if rupload_err else ""
+            raise RuntimeError(f"Instagram processing failed ({status_code}): {st}{extra}")
         time.sleep(poll_interval)
     else:
-        raise RuntimeError(f"Instagram container processing timed out (last status={status_code})")
+        extra = f" | rupload_err={rupload_err}" if rupload_err else ""
+        raise RuntimeError(f"Instagram container processing timed out (last status={status_code}){extra}")
 
     # 4) Publish Reel
     pub_res = _post_form(

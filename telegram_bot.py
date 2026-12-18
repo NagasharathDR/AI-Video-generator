@@ -215,6 +215,7 @@ class _ProgressTracker:
         self.stage = initial_text
         self.started_at = time.monotonic()
         self.msg_id: Optional[int] = None
+        self.msg_ids: Dict[str, Optional[int]] = {}
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
         self._dirty = False
@@ -224,19 +225,34 @@ class _ProgressTracker:
         self.controller.current_stage = self.stage
         print(f"[BACKEND] {self.stage}", flush=True)
         try:
-            self.msg_id = self.controller._notify(f"[Backend] {self.stage}")
+            self.msg_ids = self.controller._notify_all(f"[Backend] {self.stage}")
+            self.msg_id = next((m for m in self.msg_ids.values() if m is not None), None)
         except Exception:
+            self.msg_ids = {}
             self.msg_id = None
-        if self.controller.tg and self.controller.chat_id:
+        if self.controller.tg and self.controller.chat_ids:
             self.thread = threading.Thread(target=self._heartbeat_loop, daemon=True)
             self.thread.start()
         return self
 
     def __exit__(self, *_exc: Any) -> None:
+        self.stop_heartbeat()
+
+    def stop_heartbeat(self) -> None:
         self.stop_event.set()
         self.wake_event.set()
         if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=1.5)
+            self.thread.join(timeout=2.0)
+
+    def _push_status_edit(self, text: str, action: Optional[str] = "upload_video") -> None:
+        if not (self.controller.tg and self.controller.chat_ids):
+            return
+        for cid in self.controller.chat_ids:
+            mid = self.msg_ids.get(cid)
+            if mid is not None and hasattr(self.controller.tg, "edit_message"):
+                self.controller.tg.edit_message(cid, mid, text)
+            if action and hasattr(self.controller.tg, "send_chat_action"):
+                self.controller.tg.send_chat_action(cid, action)
 
     def update(self, stage: str) -> None:
         self.stage = stage
@@ -245,8 +261,27 @@ class _ProgressTracker:
         print(f"[BACKEND] {stage}", flush=True)
         self.wake_event.set()
 
+    def begin_upload(self, stage: str) -> None:
+        """Stop periodic timer pings before video upload so no stale status message fires after delivery."""
+        self.stage = stage
+        self.controller.current_stage = stage
+        self.stop_heartbeat()
+        print(f"[BACKEND] {stage}", flush=True)
+        elapsed = int(time.monotonic() - self.started_at)
+        self._push_status_edit(f"[Backend] {stage} ({elapsed}s)", action="upload_video")
+
+    def finish(self, stage: str = "Done! Review your video below.") -> None:
+        """Finalize the single progress message in place once delivery completes."""
+        self.stage = stage
+        self.controller.current_stage = stage
+        self.stop_heartbeat()
+        print(f"[BACKEND] {stage}", flush=True)
+        elapsed = int(time.monotonic() - self.started_at)
+        mins, secs = elapsed // 60, elapsed % 60
+        dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
+        self._push_status_edit(f"[Backend] {stage} ({dur_str})", action=None)
+
     def _heartbeat_loop(self) -> None:
-        next_chat_ping = 55
         last_ui_push = 0.0
         while not self.stop_event.is_set():
             wait_sec = 15.0
@@ -259,32 +294,26 @@ class _ProgressTracker:
                 break
             now = time.monotonic()
             elapsed = int(now - self.started_at)
+            mins, secs = elapsed // 60, elapsed % 60
+            dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
             stage_snapshot = self.stage
             is_dirty = self._dirty
-            if self.controller.tg and self.controller.chat_id:
+            if self.controller.tg and self.controller.chat_ids:
                 if is_dirty and (now - last_ui_push >= 2.5):
                     self._dirty = False
                     last_ui_push = now
-                    if self.msg_id is not None:
-                        self.controller.tg.edit_message(self.controller.chat_id, self.msg_id, f"[Backend] {stage_snapshot} ({elapsed}s)")
-                    self.controller.tg.send_chat_action(self.controller.chat_id, "upload_video")
+                    self._push_status_edit(f"[Backend] {stage_snapshot} ({dur_str})")
                 elif not triggered:
-                    if self.msg_id is not None:
-                        self.controller.tg.edit_message(
-                            self.controller.chat_id,
-                            self.msg_id,
-                            f"[Backend] Still working ({elapsed}s): {stage_snapshot}",
-                        )
-                    self.controller.tg.send_chat_action(self.controller.chat_id, "upload_video")
-                if elapsed >= next_chat_ping:
-                    mins = elapsed // 60
-                    secs = elapsed % 60
-                    dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
-                    try:
-                        self.controller._notify(f"Still working in background ({dur_str}): {stage_snapshot}")
-                    except Exception:
-                        pass
-                    next_chat_ping += 55
+                    self._push_status_edit(f"[Backend] Still working ({dur_str}): {stage_snapshot}")
+
+
+def _parse_chat_ids(raw_chat_id: str) -> List[str]:
+    out: List[str] = []
+    for part in str(raw_chat_id or "").replace(";", ",").split(","):
+        cid = part.strip()
+        if cid and cid not in out:
+            out.append(cid)
+    return out
 
 
 class BotController:
@@ -292,7 +321,8 @@ class BotController:
 
     def __init__(self, tg: Optional[TelegramClient], chat_id: str) -> None:
         self.tg = tg
-        self.chat_id = chat_id
+        self.chat_ids: List[str] = _parse_chat_ids(chat_id)
+        self.chat_id = self.chat_ids[0] if self.chat_ids else ""
         self.handle = os.getenv("REEL_HANDLE", "@dailyindiabrief")
         self.lock = threading.Lock()
         self.skipped_titles: List[str] = []
@@ -383,12 +413,22 @@ class BotController:
         STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
         return list(self.custom_topics)
 
-    def _notify(self, text: str, reply_markup: Optional[dict] = None) -> Optional[int]:
-        if self.tg and self.chat_id:
-            resp = self.tg.send_message(self.chat_id, text, reply_markup=reply_markup)
-            return resp.get("result", {}).get("message_id")
+    def _notify_all(self, text: str, reply_markup: Optional[dict] = None) -> Dict[str, Optional[int]]:
+        if self.tg and self.chat_ids:
+            msg_ids: Dict[str, Optional[int]] = {}
+            for cid in self.chat_ids:
+                try:
+                    resp = self.tg.send_message(cid, text, reply_markup=reply_markup)
+                    msg_ids[cid] = resp.get("result", {}).get("message_id")
+                except Exception as exc:
+                    print(f"[TG] send_message failed for chat_id={cid}: {exc}", flush=True)
+            return msg_ids
         print(f"[TG] {text}", flush=True)
-        return None
+        return {}
+
+    def _notify(self, text: str, reply_markup: Optional[dict] = None) -> Optional[int]:
+        msg_ids = self._notify_all(text, reply_markup=reply_markup)
+        return next((m for m in msg_ids.values() if m is not None), None)
 
     def _build_topic_keyboard(self) -> dict:
         return {
@@ -533,9 +573,9 @@ class BotController:
                 )
                 tracker.update(f"2/4 Picked '{story.get('title')}' ({provider}). Preparing audio...")
                 report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
-                tracker.update("4/4 Uploading finished Reel to Telegram...")
+                tracker.begin_upload("4/4 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
-                tracker.update("Done! Review your video below.")
+                tracker.finish("Done! Review your video below.")
 
     def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
         """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
@@ -599,9 +639,9 @@ class BotController:
                 )
                 tracker.update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
                 report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"4/5 {s}"))
-                tracker.update("5/5 Uploading finished Reel to Telegram...")
+                tracker.begin_upload("5/5 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
-                tracker.update("Done! Review your video below.")
+                tracker.finish("Done! Review your video below.")
 
     def handle_chat_command(self, text: str) -> None:
         cmd = text.strip()
@@ -609,7 +649,7 @@ class BotController:
 
         if low in ("/start", "/help", "help"):
             self._notify(
-                "Daily Reel Bot V4 Ready!\n"
+                "Vibe Pettige Bot V4 Ready!\n"
                 "- /new: Step 1 pick topic numbers -> Step 2 pick 5+ news numbers (comma-separated)\n"
                 "- /menu: Jump straight to the latest 10-story news list\n"
                 "- /topics gold, share market, ipl, olympics (view or set search topics)\n"
@@ -778,9 +818,9 @@ class BotController:
                 revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
                 tracker.update(f"2/4 Updated script via {provider}. Preparing audio...")
                 report_lines = render_verified_story(revised, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
-                tracker.update("4/4 Uploading updated Reel to Telegram...")
+                tracker.begin_upload("4/4 Uploading updated Reel to Telegram...")
                 self._deliver_preview(revised, report_lines, provider)
-                tracker.update("Done! Review your updated video below.")
+                tracker.finish("Done! Review your updated video below.")
 
     def approve_and_post(self) -> None:
         with self.lock:
@@ -815,9 +855,13 @@ class BotController:
             f"Verified by: {sources_short}\n\n"
             f"Reply with any edit (e.g. 'make it serious', 'change hook', 'next news') or tap Post All."
         )
-        if self.tg and self.chat_id:
-            self.tg.send_video(self.chat_id, VIDEO_PATH, tg_caption, reply_markup=APPROVAL_KEYBOARD)
-            self.tg.send_message(self.chat_id, "Verification & Caption Preview:\n" + "\n".join(report_lines[:10]))
+        if self.tg and self.chat_ids:
+            for cid in self.chat_ids:
+                try:
+                    self.tg.send_video(cid, VIDEO_PATH, tg_caption, reply_markup=APPROVAL_KEYBOARD)
+                    self.tg.send_message(cid, "Verification & Caption Preview:\n" + "\n".join(report_lines[:10]))
+                except Exception as exc:
+                    print(f"[TG] preview delivery failed for chat_id={cid}: {exc}", flush=True)
         else:
             print(tg_caption)
 
@@ -863,7 +907,7 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                     cb = upd.get("callback_query")
                     if cb:
                         cb_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
-                        if cb_chat != controller.chat_id:
+                        if cb_chat not in controller.chat_ids:
                             continue
                         action = cb.get("data", "")
                         if action == "topic:all":
@@ -915,7 +959,9 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                                 controller.run_in_background(controller.handle_chat_command, f"translate the whole video into {lang_name}")
                     elif msg:
                         msg_chat = str(msg.get("chat", {}).get("id", ""))
-                        if msg_chat != controller.chat_id:
+                        if msg_chat not in controller.chat_ids:
+                            if msg_chat:
+                                print(f"[TG] Unauthorized chat_id={msg_chat} messaged bot (add to TELEGRAM_CHAT_ID in .env)", flush=True)
                             continue
                         text = msg.get("text", "").strip()
                         if text:

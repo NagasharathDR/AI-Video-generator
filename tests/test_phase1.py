@@ -648,6 +648,43 @@ class V2PipelineTests(unittest.TestCase):
                 ig_res = publish_instagram_reel(mp4, "Test caption", "17841400", "tok", poll_interval=0.0)
                 self.assertEqual(ig_res, "PUBLISHED (ig_media_id=ig_pub_1)")
 
+            # 2b) Instagram Reels survives rupload HTTP 400 ProcessingFailedError timeout when container finishes async
+            with (
+                patch(
+                    "publishers.meta_publisher._post_form",
+                    side_effect=[
+                        {"id": "cont_2", "uri": "https://rupload.facebook.com/ig/2"},
+                        {"id": "ig_pub_2"},
+                    ],
+                ),
+                patch(
+                    "publishers.meta_publisher._upload_binary_rupload",
+                    side_effect=RuntimeError('Meta rupload binary failed HTTP 400: {"debug_info":{"type":"ProcessingFailedError"}}'),
+                ),
+                patch(
+                    "publishers.meta_publisher._get_json",
+                    side_effect=[{"status_code": "IN_PROGRESS"}, {"status_code": "FINISHED"}],
+                ),
+            ):
+                ig_res2 = publish_instagram_reel(mp4, "Test caption", "17841400", "tok", poll_interval=0.0)
+                self.assertEqual(ig_res2, "PUBLISHED (ig_media_id=ig_pub_2)")
+
+            # 2c) _upload_binary_rupload sends sequential offset chunks cleanly
+            from publishers.meta_publisher import _upload_binary_rupload
+
+            offsets: List[str] = []
+
+            def fake_chunk_open(req, timeout=120):
+                offsets.append(req.headers.get("Offset") or req.headers.get("offset"))
+                if len(offsets) == 1:
+                    return _FakeResp({"debug_info": {"retriable": True, "type": "PartialRequestError"}})
+                return _FakeResp({"success": True})
+
+            with patch("urllib.request.urlopen", side_effect=fake_chunk_open):
+                chunk_res = _upload_binary_rupload("https://rupload.facebook.com/ig/3", b"x" * 10, "tok", chunk_size=6)
+                self.assertEqual(offsets, ["0", "6"])
+                self.assertTrue(chunk_res["success"])
+
             # 3) Facebook Page Reels resumable flow
             with (
                 patch("publishers.meta_publisher._resolve_fb_page_token", return_value="page_tok"),
@@ -805,6 +842,46 @@ class V2PipelineTests(unittest.TestCase):
             self.assertIn("Style: PollOption,Nirmala UI", ass_content)
             self.assertIn("सोने के दाम गिरे", ass_content)
             self.assertIn("इसरो मिशन", ass_content)
+
+        # Verify multi-mobile comma-separated TELEGRAM_CHAT_ID broadcast
+        from telegram_bot import BotController, _parse_chat_ids
+
+        self.assertEqual(_parse_chat_ids("11111, 22222;11111"), ["11111", "22222"])
+        sent_to: List[str] = []
+
+        class _MultiTg:
+            def send_message(self, cid: str, _txt: str, reply_markup=None):
+                sent_to.append(cid)
+                return {"result": {"message_id": 1}}
+
+        mc = BotController(tg=_MultiTg(), chat_id="11111,22222")
+        mc._notify("test multi mobile")
+        self.assertEqual(sent_to, ["11111", "22222"])
+
+        # Verify single in-place ProgressTracker message & no duplicate background spam after upload
+        from telegram_bot import _ProgressTracker
+
+        edits: List[tuple] = []
+        sent_msgs: List[str] = []
+
+        class _EditTg:
+            def send_message(self, cid: str, txt: str, reply_markup=None):
+                sent_msgs.append(f"{cid}:{txt}")
+                return {"result": {"message_id": 99}}
+
+            def edit_message(self, cid: str, mid: int, txt: str):
+                edits.append((cid, mid, txt))
+
+            def send_chat_action(self, _cid: str, _act: str = "upload_video"):
+                return None
+
+        ec = BotController(tg=_EditTg(), chat_id="11111,22222")
+        with _ProgressTracker(ec, "1/4 Working...") as tr:
+            tr.begin_upload("4/4 Uploading...")
+            tr.finish("Done! Review your video below.")
+        # Initial 1 message per chat, no extra "Still working in background" sends, final edit has Done!
+        self.assertEqual(len(sent_msgs), 2)
+        self.assertTrue(any("Done! Review your video below." in e[2] for e in edits))
 
 
 if __name__ == "__main__":

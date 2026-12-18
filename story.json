@@ -1,11 +1,11 @@
 {
-  "title": "Top 5 Stories Digest: Gold, Trade, IPL, AI & EU",
+  "title": "Top 5 Daily Briefing",
   "story_titles": [
-    "Gold Rate Today, December 18: Check 18, 22 and 24 carat gold prices in Chennai, Mumbai, Delhi, Kolkata and other cities",
-    "'No Tariff, $600 Billion Pledge': Trump's Inflated Claims On India Trade Deal - NDTV",
-    "Dry spell of sporting ties ends as Bangladesh cricketers set to return to IPL",
-    "Global Market Today: Asian stocks gain on AI trade bounce, bonds drop",
-    "EU Foreign Policy Chief Kallas calls for deeper EU-India defence ties to counter 'coercive' power politics - ET Government"
+    "Joon's windfall, Veer's fall and the debate over IPL's auction model - Cricbuzz",
+    "IPL franchises want base prices raised after PSL poaching raises 'red flag'",
+    "India News Live Updates, 18 December 2026 | Third accused in Ekta Kapoor firing case arrested in Thane",
+    "Atomberg Technologies shares surge 14% after stellar stock market debut - The Economic Times",
+    "Explained | What does India’s association with Europe’s Horizon Europe programme mean?"
   ],
   "category": "Digest",
   "language": "en",
@@ -15,238 +15,231 @@
   "presenter": "fox",
   "desk_label": "INDIA DESK",
   "rate": "+5%",
-  "caption": "Catch up on today's top stories spanning gold rates, US-India trade talks, IPL auction updates, Asian tech markets, and EU defence ties! Which story caught your attention the most today? Comment 1, 2, 3, 4, or 5 below! Don't forget to like and subscribe! 🚀✨ #DailyNews #IndiaBrief #CurrentAffairs #VibePettige",
+  "caption": "Five major headlines you need to know today! From massive IPL auction bids to exciting tech debuts and European research partnerships. Drop your favorite story number in the comments below! 👇\n\nWhich story caught your attention? Comment 1 to 5!\n\n#DailyBrief #IPL2027 #ShareMarket #IndiaNews #HorizonEurope #VibePettige",
   "verification": {
     "verified": true,
-    "verified_at": "2026-12-18T06:01:24.140689+00:00",
-    "notes": "Cross-checked across provided corroborated outlets.",
+    "verified_at": "2026-12-18T11:19:10.770507+00:00",
+    "notes": "Cross-checked across provided corroborated outlets including Cricbuzz, ESPNcricinfo, Indian Express, The Economic Times, and The Hindu.",
     "sources": [
       {
+        "name": "Cricbuzz",
+        "url": "https://news.google.com/rss/articles/CBMi1wFBVV95cUxPNjhfeFFwbF9MYUdXbVBmRjJZSjY2QlRWTzItTXhlR0lDd2lIOE5YUWdWeG43YlJ5OGFOY1hzQ1ItLW9mZ0pBQld3engyeHdNdU1IaWVRR0FZUmsxdGlTNFpHdHpPRXRycHJWTXNkRElkQWd1ZlZTSHd1UUZHUlZ2anJaRG1wX2JmdGhhcE4zcGpHN2NYeFFCTXVrRzZGTUNCOHFFXzdSblo2cEF3a1N5RTJkYnpIZTA0NUdJV2pVM1dhbGFjdlB3RzdPbXFWb3lxZDRqMnNTZw?oc=5",
+        "checked": true
+      },
+      {
+        "name": "ESPNcricinfo",
+        "url": "https://www.cricinfo.com/ci/content/story/1567504.html?ex_cid=OTC-RSS",
+        "checked": true
+      },
+      {
         "name": "Indian Express - India",
-        "url": "https://indianexpress.com/article/india/gold-rate-today-december-18-check-18-22-and-24-carat-gold-prices-in-chennai-mumbai-delhi-kolkata-and-other-cities-11010894/",
+        "url": "https://indianexpress.com/article/india/india-news-live-updates-18-december-2026-delhi-mumbai-lucknow-weather-fog-modi-asansol-mine-punjab-up-elections-breaking-news-11010817/",
         "checked": true
       },
       {
-        "name": "NDTV",
-        "url": "https://news.google.com/rss/articles/CBMisgFBVV95cUxNcW9FT0NTUmFacDBUdnQ4elkyR09JWmxWU3lYS0wxNXpLekh3Y204dFlOQjNteG1Zb0ZTdGh6cGxHSklwMFg3UHl3SUxKQ2ZmZUp4eTNnRWhidGp6MTBxd0tsSzBlYVA0al9OcnVJaVRGeHJ4QVZoZWowa24tMVhPb0tKNlpneVlnVXBGU3ZHYzBvTjdLNGNPdjFtczFTaWdTX3R4RFRoc3NsMTNObWVfUjNR?oc=5",
+        "name": "The Economic Times",
+        "url": "https://news.google.com/rss/articles/CBMi6AFBVV95cUxOSXR4VkpKWmtVd3FCR1Y2UEVSMEVWVVEtT2JDZ0tKQmNhVGxmTDh3MW5MZTlyTElpc3ZxZk51VGtCZlVWWndUX2lndkMzdFhVcHgxVTdyckVLNTk1OVVCakFhMWJUSHJ0ZXJCYnpUV29MWWt0V0xodTBYX1ZQZGtOZkVFblRGTlUzLWlNWEgyOEhFVXhLNkMwT1VxMGdsTzZtQi05U2xSdnhNNENMWTlQVHhjSndSY3VFbVd6Nk0wMDVweGxBU0tkbU1GTEtFMk1rckd4MjNtSnVOVno4bXh3U2VXTTdtazFj?oc=5",
         "checked": true
       },
       {
-        "name": "The Hindu - Cricket",
-        "url": "https://www.thehindu.com/news/national/dry-spell-of-sporting-ties-ends-as-bangladesh-cricketers-set-to-return-to-ipl/article71824457.ece",
-        "checked": true
-      },
-      {
-        "name": "ET Markets",
-        "url": "https://economictimes.indiatimes.com/markets/us-stocks/news/global-market-today-asian-stocks-gain-on-ai-trade-bounce-bonds-drop/articleshow/136836527.cms",
-        "checked": true
-      },
-      {
-        "name": "ET Government",
-        "url": "https://news.google.com/rss/articles/CBMihgJBVV95cUxQb1JUSFpKdFdqU2tmemQ2bG1rWF9lelRta05sUjdOY1YzaE04WkYyVU4tMUZxNVhiTmY5WG9SU1ZINkQzWHRIUGJaOW42NXBldFQySGVnUmdVaVA4YU8zcVlRUTdhVEVHT3VXa05Db1E4Wmp6aWRRdDNnZnJaYWRtTUx5Zjc2U3JhdnZZSUtEMmFBZlNkc01zcEpabkhHZmlFdEZmUzVPWkNiVFk5WkVVTjlEUmJNc0hsdHRKbC1oeFYzZzVQbnZnWmhUNWxaN1lqdDQ5RXdLZE1MRW84QVB1X2RuNXFLY2k4eGplTGpTVEJJVXh3VUNkcHJTZVIxaVg3YXV6V1Z30gGLAkFVX3lxTE5lck1Mamh5NjJKTUpma1NHOFdOeEhoMzVFWDZ4QWV3Mk5LOHRmd093X01wUlM5Y1BRMmE1bzVTUXJfV1JBSmdQcV9aZGdFcVFMUnNMYUxQUllHdTk1elY1SDEtbjVaNzJ3ZC1RMlVYMFJOT2dSWFZPczJYWDBJV18wMG9Hck95czZJRXZoUW4wSGdjYUd6RjE5a0k1bzRtdEZhNHdES190U2ZqdGdEWDJZTmpIdnNVdUFMOTNMU19ZdTBVZWVabGh3YUNFYVBLa2xFSjRSOHdvVDdMeTh6M0ZoUEN1bUtNajdLY1M4SEJnSWdwSUtmUXhQbWFmTjVIZ0hyMENOLWE4VGpmMA?oc=5",
+        "name": "The Hindu - National",
+        "url": "https://www.thehindu.com/news/national/explained-what-does-indias-association-with-europes-horizon-europe-programme-mean/article71830679.ece",
         "checked": true
       }
     ],
     "fact_checks": [
       {
-        "claim": "Gold prices slide over 1 percent with 18, 22, and 24 carat rates tracking lower across major Indian cities on December 18.",
-        "confirmed_by": "Indian Express & Times Now"
+        "claim": "Matheesha Pathirana became the most expensive player in IPL history sold for ₹28 crore to Mumbai Indians.",
+        "confirmed_by": "Cricbuzz & The Hindu"
       },
       {
-        "claim": "Trump made bold assertions regarding an interim trade deal with India, prompting sharp domestic political reactions.",
-        "confirmed_by": "NDTV & Foreign Policy"
+        "claim": "IPL franchises want base prices raised following overseas player movements to rival leagues.",
+        "confirmed_by": "ESPNcricinfo & The Hindu"
       },
       {
-        "claim": "Four Bangladesh cricketers including Taskin Ahmed and Nahid Rana were added to the IPL 2027 auction shortlist.",
+        "claim": "The third accused in the Ekta Kapoor firing case was arrested in Thane.",
+        "confirmed_by": "Indian Express"
+      },
+      {
+        "claim": "Atomberg Technologies shares surged 14% after their stock market debut.",
+        "confirmed_by": "The Economic Times"
+      },
+      {
+        "claim": "India associated with Europe's Horizon Europe programme, giving researchers access to EU research funding.",
         "confirmed_by": "The Hindu"
-      },
-      {
-        "claim": "Asian shares advanced following an AI tech bounce while bond markets and treasury yields experienced drops.",
-        "confirmed_by": "ET Markets"
-      },
-      {
-        "claim": "EU Foreign Policy Chief Kallas urged closer EU-India defense cooperation to address coercive power politics.",
-        "confirmed_by": "ET Government & DD India"
       }
     ]
   },
   "scenes": [
     {
-      "tag": "FAST HOOK",
-      "headline": "FIVE BIG STORIES\nBREAKING NOW",
-      "subtext": "Your rapid December 18 news briefing",
-      "narration": "Five big stories breaking right now across India, business, and international sports!",
+      "tag": "QUICK HOOK",
+      "headline": "FIVE BIG STORIES\nBREAKING NOW!",
+      "subtext": "Catch up with today's top updates",
+      "narration": "Five massive stories are breaking right now across cricket, business, and national news. Let's dive in!",
       "host": 0,
       "visual": "alert_plane",
       "media_mode": "studio_prop",
       "prop": "breaking_alert.png",
+      "ai_image_prompt": "",
+      "image_query": "",
       "mood": "alert",
       "sfx": "whoosh",
       "accent": "#FF453A",
-      "stat_target": 5,
+      "stat_target": 0,
       "stat_suffix": "",
-      "stat_label": "TOP STORIES",
-      "pop_lines": [
-        "GOLD PRICES DROP",
-        "US-INDIA TRADE DEALS",
-        "IPL CRICKET UPDATE"
-      ],
-      "poll_options": [],
-      "ai_image_prompt": ""
+      "stat_label": "",
+      "pop_lines": [],
+      "poll_options": []
     },
     {
-      "tag": "MARKET WATCH",
-      "headline": "GOLD PRICES DIP\nACROSS CITIES",
-      "subtext": "18, 22 and 24 carat rates slide",
-      "narration": "Gold prices have dropped across major Indian cities today, extending weekly losses amidst global economic pressures.",
-      "host": 1,
-      "visual": "economy_chart",
-      "media_mode": "studio_prop",
-      "prop": "economy_chart.png",
-      "mood": "neutral",
-      "sfx": "pop",
-      "accent": "#34C759",
-      "stat_target": 24,
-      "stat_suffix": "K",
-      "stat_label": "CARAT GOLD",
-      "pop_lines": [
-        "CHENNAI MUMBAI DELHI",
-        "RATE CORRECTION",
-        "FED RATE CONCERNS"
-      ],
-      "poll_options": [],
-      "ai_image_prompt": ""
-    },
-    {
-      "tag": "GEOPOLITICS",
-      "headline": "TRUMP'S TRADE DEAL\nCLAIMS DRAW FOCUS",
-      "subtext": "Debate surges over tariff pledges",
-      "narration": "Donald Trump's recent assertions regarding a sweeping U.S. India trade agreement have sparked intense political debate back home.",
-      "host": 0,
-      "visual": "geo_globe",
-      "media_mode": "studio_prop",
-      "prop": "geo_globe.png",
-      "mood": "question",
-      "sfx": "ding",
-      "accent": "#007AFF",
-      "stat_target": 600,
-      "stat_suffix": "B",
-      "stat_label": "PLEDGE CLAIM",
-      "pop_lines": [
-        "INTERIM PACT",
-        "TARIFF DEBATE",
-        "POLITICAL STAKES"
-      ],
-      "poll_options": [],
-      "ai_image_prompt": ""
-    },
-    {
-      "tag": "IPL CRICKET",
-      "headline": "BANGLADESH STARS\nRETURN TO IPL",
-      "subtext": "Four players shortlisted for 2027",
-      "narration": "In cricket, a dry spell ends as four top Bangladesh players make the shortlist for the upcoming IPL auction.",
+      "tag": "CRICKET UPDATE",
+      "headline": "PATHIRANA'S RECORD\nIPL WINDFALL",
+      "subtext": "Mumbai Indians secure star bowler for ₹28 crore",
+      "narration": "Matheesha Pathirana set a massive record, fetching a staggering twenty eight crore rupees from Mumbai Indians at the auction.",
       "host": 1,
       "visual": "cricket_ipl",
       "media_mode": "studio_prop",
-      "prop": "sports_trophy.png",
+      "prop": "cricket_ipl.png",
+      "ai_image_prompt": "",
+      "image_query": "",
       "mood": "smirk",
-      "sfx": "pop",
-      "accent": "#FF9500",
-      "stat_target": 4,
-      "stat_suffix": "",
-      "stat_label": "PLAYERS LISTED",
-      "pop_lines": [
-        "TASKIN AHMED",
-        "NAHID RANA",
-        "IPL AUCTION"
-      ],
-      "poll_options": [],
-      "ai_image_prompt": ""
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 28,
+      "stat_suffix": " Cr",
+      "stat_label": "Record Bid",
+      "pop_lines": [],
+      "poll_options": []
     },
     {
-      "tag": "TECH & MARKETS",
-      "headline": "ASIAN MARKETS RISE\nON AI TECH BOOST",
-      "subtext": "Tech optimism lifts regional shares",
-      "narration": "Asian stocks ticked higher today, fueled by a renewed surge in artificial intelligence tech enthusiasm across major exchanges.",
+      "tag": "IPL DEBATE",
+      "headline": "FRANCHISES DEMAND\nHIGHER BASE PRICES",
+      "subtext": "Poaching threats spark pay structure review",
+      "narration": "IPL franchises are pushing to raise base prices after overseas star player poaching raised red flags ahead of upcoming auctions.",
       "host": 0,
+      "visual": "economy_chart",
+      "media_mode": "studio_prop",
+      "prop": "economy_chart.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "alert",
+      "sfx": "whoosh",
+      "accent": "#FF453A",
+      "stat_target": 0,
+      "stat_suffix": "",
+      "stat_label": "",
+      "pop_lines": [],
+      "poll_options": []
+    },
+    {
+      "tag": "CRIME UPDATE",
+      "headline": "EKTA KAPOOR CASE:\nTHIRD ACCUSED ARRESTED",
+      "subtext": "Thane police nab suspect in firing probe",
+      "narration": "In national news, Thane police have successfully arrested the third accused linked to the high profile Ekta Kapoor firing case.",
+      "host": 1,
       "visual": "counter",
       "media_mode": "interactive",
+      "prop": "court_law.png",
+      "ai_image_prompt": "",
+      "image_query": "",
+      "mood": "neutral",
+      "sfx": "pop",
+      "accent": "#FF453A",
+      "stat_target": 3,
+      "stat_suffix": "rd",
+      "stat_label": "Suspect Arrested",
+      "pop_lines": [],
+      "poll_options": []
+    },
+    {
+      "tag": "MARKET DEBUT",
+      "headline": "ATOMBERG SHARES\nSURGE FOURTEEN PERCENT",
+      "subtext": "Stellar stock market debut delights investors",
+      "narration": "Turning to markets, Atomberg Technologies shares surged fourteen percent following a stellar stock market debut this morning.",
+      "host": 0,
+      "visual": "economy_chart",
+      "media_mode": "ai_generic",
       "prop": "tech_cloud.png",
+      "ai_image_prompt": "rising financial stock exchange chart with glowing green upward arrows against abstract background",
+      "image_query": "",
+      "mood": "smirk",
+      "sfx": "ding",
+      "accent": "#FF453A",
+      "stat_target": 14,
+      "stat_suffix": "%",
+      "stat_label": "Share Surge",
+      "pop_lines": [],
+      "poll_options": []
+    },
+    {
+      "tag": "SCIENCE & TECH",
+      "headline": "INDIA JOINS\nHORIZON EUROPE",
+      "subtext": "New avenue for scientific and tech cooperation",
+      "narration": "India has officially associated with Europe's Horizon program, granting researchers and universities access to major EU funding.",
+      "host": 1,
+      "visual": "geo_globe",
+      "media_mode": "video_clip",
+      "prop": "science_space.png",
+      "ai_image_prompt": "",
+      "image_query": "global research network",
       "mood": "neutral",
       "sfx": "whoosh",
-      "accent": "#AF52DE",
-      "stat_target": 50,
-      "stat_suffix": "%",
-      "stat_label": "AI MOMENTUM",
-      "pop_lines": [
-        "TECH BOUNCE",
-        "GLOBAL EQUITIES",
-        "BOND YIELDS SHIFT"
-      ],
-      "poll_options": [],
-      "ai_image_prompt": ""
-    },
-    {
-      "tag": "EU DIPLOMACY",
-      "headline": "EU CALLS FOR DEEPER\nINDIA DEFENCE TIES",
-      "subtext": "Countering coercive power politics",
-      "narration": "EU Foreign Policy Chief Kallas has urged stronger defense partnerships with India to effectively navigate modern geopolitical friction.",
-      "host": 1,
-      "visual": "alert_plane",
-      "media_mode": "studio_prop",
-      "prop": "parliament_govt.png",
-      "mood": "alert",
-      "sfx": "ding",
-      "accent": "#5856D6",
-      "stat_target": 2,
+      "accent": "#FF453A",
+      "stat_target": 0,
       "stat_suffix": "",
-      "stat_label": "ALLIED DEFENCE",
-      "pop_lines": [
-        "BRUSSELS TALKS",
-        "STRATEGIC PACT",
-        "GLOBAL SECURITY"
-      ],
-      "poll_options": [],
-      "ai_image_prompt": ""
+      "stat_label": "",
+      "pop_lines": [],
+      "poll_options": []
     },
     {
-      "tag": "POLL & CTA",
-      "headline": "COMMENT, LIKE\n& SUBSCRIBE NOW",
-      "subtext": "Cast your vote in the comments",
-      "narration": "Which of these top stories stood out to you the most? Comment your choice, one, two, or three, and hit like and subscribe!",
+      "tag": "COMMUNICATION POLL",
+      "headline": "COMMENT YOUR\nFAVORITE STORY!",
+      "subtext": "Comment 1 to 5, Like & Subscribe!",
+      "narration": "Which of these five stories interested you the most? Comment your favorite story number from one to five, and don't forget to like and subscribe!",
       "host": 0,
       "visual": "interactive_poll",
       "media_mode": "interactive",
-      "prop": "calendar_schedule.png",
+      "prop": "parliament_govt.png",
+      "ai_image_prompt": "",
+      "image_query": "",
       "mood": "question",
       "sfx": "boing",
-      "accent": "#FF2D55",
-      "stat_target": 100,
-      "stat_suffix": "%",
-      "stat_label": "COMMUNITY VOTE",
+      "accent": "#FF453A",
+      "stat_target": 0,
+      "stat_suffix": "",
+      "stat_label": "",
       "pop_lines": [
-        "DROP A COMMENT",
+        "COMMENT 1-5",
         "LIKE & SUBSCRIBE",
-        "STAY TUNED"
+        "STAY UPDATED"
       ],
       "poll_options": [
         {
           "key": "1",
-          "label": "Gold Rates",
-          "pct": 40
+          "label": "Pathirana IPL Record Bid",
+          "pct": 32
         },
         {
           "key": "2",
-          "label": "US-India Trade",
-          "pct": 35
+          "label": "IPL Base Price Debate",
+          "pct": 22
         },
         {
           "key": "3",
-          "label": "IPL Cricket",
-          "pct": 25
+          "label": "Ekta Kapoor Case Arrest",
+          "pct": 18
+        },
+        {
+          "key": "4",
+          "label": "Atomberg Market Debut",
+          "pct": 15
+        },
+        {
+          "key": "5",
+          "label": "Horizon Europe Deal",
+          "pct": 13
         }
-      ],
-      "ai_image_prompt": ""
+      ]
     }
   ],
   "voice": "en-IN-NeerjaExpressiveNeural"
