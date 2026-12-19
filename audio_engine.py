@@ -18,12 +18,25 @@ import numpy as np
 
 SAMPLE_RATE = 44100
 
+
+class JobCancelled(RuntimeError):
+    """Raised cleanly when user sends /stop mid-pipeline."""
+
 LANGUAGE_VOICES = {
     "en": ("en-US-AndrewMultilingualNeural", "en-IN-NeerjaExpressiveNeural"),
     "hi": ("hi-IN-MadhurNeural", "hi-IN-SwaraNeural"),
     "kn": ("kn-IN-GaganNeural", "kn-IN-SapnaNeural"),
     "ta": ("ta-IN-ValluvarNeural", "ta-IN-PallaviNeural"),
     "te": ("te-IN-MohanNeural", "te-IN-ShrutiNeural"),
+}
+
+# 100% Free Microsoft Edge TTS energetic Indian male "Bunty-style" preset (zero external API keys)
+BUNTY_VOICES = {
+    "en": "en-IN-PrabhatNeural",
+    "hi": "hi-IN-MadhurNeural",
+    "kn": "kn-IN-GaganNeural",
+    "ta": "ta-IN-ValluvarNeural",
+    "te": "te-IN-MohanNeural",
 }
 
 LANGUAGE_ALIASES = {
@@ -43,19 +56,46 @@ def resolve_scene_voice(story: dict, scene: dict, scene_idx: int) -> tuple[str, 
     """Resolve (voice, rate, pitch) for a scene, keeping the whole video in one language."""
     lang = normalize_language(story.get("language", "en"))
     pair = LANGUAGE_VOICES.get(lang, LANGUAGE_VOICES["en"])
-    voice_mode = story.get("voice_mode", "dual_host")
+    bunty_v = BUNTY_VOICES.get(lang, "en-IN-PrabhatNeural")
+    voice_mode = str(story.get("voice_mode", "dual_host")).strip().lower()
 
     if scene.get("voice"):
         voice = str(scene["voice"])
-    elif voice_mode == "dual_host":
+        default_rate = "+14%" if scene_idx == 0 else "+5%"
+        default_pitch = "+2Hz" if scene_idx == 0 else "+0Hz"
+    elif voice_mode == "bunty":
+        voice = bunty_v
+        default_rate = "+14%" if scene_idx == 0 else "+12%"
+        default_pitch = "+6Hz" if scene_idx == 0 else "+5Hz"
+    elif voice_mode == "dual_bunty":
+        host_idx = int(scene.get("host", scene_idx % 2)) % 2
+        if host_idx == 0:
+            voice = bunty_v
+            default_rate = "+14%" if scene_idx == 0 else "+12%"
+            default_pitch = "+6Hz" if scene_idx == 0 else "+5Hz"
+        else:
+            voice = pair[1]
+            default_rate = "+10%"
+            default_pitch = "+2Hz"
+    elif voice_mode in ("dual_host", "dual"):
         host_idx = int(scene.get("host", scene_idx % 2)) % 2
         voice = pair[host_idx]
+        default_rate = "+14%" if scene_idx == 0 else "+6%"
+        default_pitch = "+2Hz" if scene_idx == 0 else "+0Hz"
     else:
         voice = str(story.get("voice") or pair[1])
+        default_rate = "+14%" if scene_idx == 0 else "+5%"
+        default_pitch = "+2Hz" if scene_idx == 0 else "+0Hz"
 
-    rate = str(scene.get("rate") or story.get("rate") or "+5%")
-    pitch = str(scene.get("pitch") or ("+2Hz" if scene_idx == 0 else "+0Hz"))
-    return voice, rate, pitch
+    # Let scene 0 (fast hook) and Bunty preset keep punchy speed/pitch even if story defaults rate="+5%"
+    raw_rate = str(scene.get("rate") or "").strip()
+    if not raw_rate:
+        if voice_mode in ("bunty", "dual_bunty") or scene_idx == 0:
+            raw_rate = default_rate
+        else:
+            raw_rate = str(story.get("rate") or default_rate)
+    pitch = str(scene.get("pitch") or default_pitch)
+    return voice, raw_rate, pitch
 
 
 @dataclass
@@ -303,6 +343,7 @@ def build_audio_track(
     fps: int = 30,
     progress_cb: Optional[Callable[[int, int], None]] = None,
     story: Optional[dict] = None,
+    cancel_event: Optional[object] = None,
 ) -> tuple[Path, float, List[SceneAudio], List[float]]:
     """Synthesize all scenes, mix voiceover + SFX + ambient bed, and return timings."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -319,6 +360,8 @@ def build_audio_track(
     async def _run_all() -> None:
         total = len(scenes)
         for i, sc in enumerate(scenes):
+            if cancel_event is not None and cancel_event.is_set():  # type: ignore[attr-defined]
+                raise JobCancelled("Stopped by user (/stop)")
             if progress_cb:
                 progress_cb(i + 1, total)
             mp3_path = work_dir / f"scene_{i:02d}.mp3"
@@ -337,6 +380,8 @@ def build_audio_track(
     asyncio.run(_run_all())
 
     for i in range(len(scenes)):
+        if cancel_event is not None and cancel_event.is_set():  # type: ignore[attr-defined]
+            raise JobCancelled("Stopped by user (/stop)")
         pcm = _mp3_to_pcm_mono(work_dir / f"scene_{i:02d}.mp3")
         scene_pcms.append(pcm)
 

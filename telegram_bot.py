@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from audio_engine import build_audio_track, normalize_language
+from audio_engine import JobCancelled, build_audio_track, normalize_language
 from fetch_news import (
     DEFAULT_NEWS_TOPICS,
     fetch_topic_context,
@@ -26,7 +26,7 @@ from fetch_news import (
     parse_topics_text,
 )
 from history_store import HistoryStore
-from llm_brain import detect_language_from_text, pick_and_write_story, revise_story, select_diverse_pool
+from llm_brain import detect_language_from_text, format_ad_from_freeform, pick_and_write_story, revise_story, select_diverse_pool
 from publishers.manager import get_connection_status, publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
@@ -41,6 +41,8 @@ VIDEO_PATH = OUTPUT_DIR / "reel.mp4"
 REPORT_PATH = OUTPUT_DIR / "verification_report.txt"
 CAPTION_PATH = OUTPUT_DIR / "caption.txt"
 STATE_PATH = DATA_DIR / "bot_state.json"
+AD_CONFIG_PATH = DATA_DIR / "ad_config.json"
+AD_BANNER_PATH = DATA_DIR / "ad_banner.jpg"
 
 IST = timezone(timedelta(hours=5, minutes=30))  # Always UTC+05:30; avoids Windows tzdata dependency
 SCHEDULE_HOURS = (11, 19)  # 11:00 AM and 7:00 PM IST
@@ -62,7 +64,25 @@ class TelegramClient:
     """Lightweight Telegram Bot API client using stdlib urllib."""
 
     def __init__(self, token: str) -> None:
+        self.token = token
         self.base_url = f"https://api.telegram.org/bot{token}"
+
+    def download_photo(self, file_id: str, dest: Path) -> Optional[Path]:
+        """Download a Telegram photo file via getFile to a local path."""
+        try:
+            info = self.call("getFile", {"file_id": file_id}, timeout=15)
+            file_path = str(info.get("result", {}).get("file_path", "")).strip()
+            if not file_path:
+                return None
+            url = f"https://api.telegram.org/file/bot{self.token}/{file_path}"
+            req = urllib.request.Request(url, headers={"User-Agent": "VibePettigeBot/5.0"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw = resp.read()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(raw)
+            return dest
+        except Exception:
+            return None
 
     def call(self, method: str, payload: Optional[dict] = None, timeout: int = 40) -> dict:
         url = f"{self.base_url}/{method}"
@@ -170,8 +190,18 @@ APPROVAL_KEYBOARD = {
 }
 
 
-def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> List[str]:
+_ACTIVE_CANCEL_EVENT: Optional[threading.Event] = None
+
+
+def render_verified_story(
+    story: dict,
+    progress_cb: Optional[Any] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> List[str]:
     """Enforce verification safety gate, then render MP4 and write outputs."""
+    ev = cancel_event or _ACTIVE_CANCEL_EVENT
+    if ev and ev.is_set():
+        raise JobCancelled("Stopped by user (/stop)")
     report_lines = verify_story(story)
     write_verification_report(report_lines, REPORT_PATH)
     STORY_PATH.write_text(json.dumps(story, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -186,7 +216,10 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
         work_dir=work_dir,
         progress_cb=(lambda idx, tot: progress_cb(f"Generating voiceover (scene {idx}/{tot})...")) if progress_cb else None,
         story=story,
+        cancel_event=ev,
     )
+    if ev and ev.is_set():
+        raise JobCancelled("Stopped by user (/stop)")
     if progress_cb:
         progress_cb("Resolving scene visuals...")
 
@@ -202,6 +235,7 @@ def render_verified_story(story: dict, progress_cb: Optional[Any] = None) -> Lis
         out_mp4=VIDEO_PATH,
         voice_env=voice_env,
         progress_cb=_on_pct if progress_cb else None,
+        cancel_event=ev,
     )
     CAPTION_PATH.write_text(story.get("caption", ""), encoding="utf-8")
     return report_lines
@@ -223,6 +257,7 @@ class _ProgressTracker:
 
     def __enter__(self) -> "_ProgressTracker":
         self.controller.current_stage = self.stage
+        self.controller._active_tracker = self
         print(f"[BACKEND] {self.stage}", flush=True)
         try:
             self.msg_ids = self.controller._notify_all(f"[Backend] {self.stage}")
@@ -237,6 +272,8 @@ class _ProgressTracker:
 
     def __exit__(self, *_exc: Any) -> None:
         self.stop_heartbeat()
+        if getattr(self.controller, "_active_tracker", None) is self:
+            self.controller._active_tracker = None
 
     def stop_heartbeat(self) -> None:
         self.stop_event.set()
@@ -316,6 +353,45 @@ def _parse_chat_ids(raw_chat_id: str) -> List[str]:
     return out
 
 
+def _parse_ad_details(raw_text: str, existing: Optional[dict] = None, language: str = "en") -> dict:
+    """Parse casual ad text ('20% off at Vibe Store') OR 'Brand | Headline | Pitch | CTA' into ad config."""
+    cfg = dict(existing or {})
+    cleaned = raw_text.strip()
+    if not cleaned:
+        return {**cfg, "enabled": True}
+    if "|" in cleaned or "\n" in cleaned:
+        parts = [p.strip() for p in (cleaned.split("|") if "|" in cleaned else cleaned.splitlines()) if p.strip()]
+        if len(parts) >= 4:
+            brand, headline, narration, cta = parts[0], parts[1], parts[2], parts[3]
+        elif len(parts) == 3:
+            brand, headline, cta = parts[0], parts[1], parts[2]
+            narration = f"Quick promo from {brand}: {headline}. {cta}."
+        elif len(parts) == 2:
+            brand, headline = parts[0], parts[1]
+            cta = "LINK IN BIO"
+            narration = f"Quick promo from {brand}: {headline}. Link in bio."
+        else:
+            parsed = format_ad_from_freeform(cleaned, language=language)
+            cfg.update(parsed)
+            return cfg
+        cfg.update(
+            {
+                "enabled": True,
+                "brand": brand,
+                "headline": headline,
+                "narration": narration,
+                "cta": cta,
+                "tag": cfg.get("tag") or "SPONSORED",
+            }
+        )
+        return cfg
+
+    # Single casual line: auto-structure via Free LLM (with instant offline fallback)
+    parsed = format_ad_from_freeform(cleaned, language=language)
+    cfg.update(parsed)
+    return cfg
+
+
 class BotController:
     """Stateful controller connecting news fetching, Free LLM edits, rendering, and Telegram."""
 
@@ -331,6 +407,7 @@ class BotController:
         self.default_language = normalize_language(os.getenv("REEL_LANGUAGE", "en"))
         self.default_story_count = int(os.getenv("REEL_STORY_COUNT", "5"))
         self.min_stories = int(os.getenv("REEL_MIN_STORIES", "5"))
+        self.max_stories = int(os.getenv("REEL_MAX_STORIES", "7"))
         self.pending_pool: List[dict] = []
         self.selected_indices: set[int] = set()
         self.pending_language: str = self.default_language
@@ -338,11 +415,48 @@ class BotController:
         self.menu_msg_id: Optional[int] = None
         self.custom_topics: List[str] = load_configured_topics(STATE_PATH)
         self.topic_choices: List[str] = self._merged_topic_choices()
-        self.input_stage: str = ""  # "", "topics", or "news"
+        self.input_stage: str = ""  # "", "topics", "news", or "ad"
         self.selection_timeout_sec = max(0, int(float(os.getenv("SELECTION_TIMEOUT_MINUTES", "30")) * 60))
         self._menu_token: int = 0
         self._menu_handled: bool = False
         self._selection_timer: Optional[threading.Timer] = None
+        self.stop_job_event = threading.Event()
+        self._active_tracker: Optional[_ProgressTracker] = None
+        state = self._read_state()
+        self.voice_mode: str = str(state.get("voice_mode") or os.getenv("VOICE_MODE", "dual_host")).strip()
+        self.template_mode: str = str(state.get("template_mode") or os.getenv("REEL_TEMPLATE", "auto")).strip()
+        self.ad_config: dict = self._load_ad_config()
+
+    def _read_state(self) -> dict:
+        if STATE_PATH.exists():
+            try:
+                return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+        return {}
+
+    def _write_state(self, updates: dict) -> dict:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        state = self._read_state()
+        state.update(updates)
+        STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        return state
+
+    def _load_ad_config(self) -> dict:
+        if AD_CONFIG_PATH.exists():
+            try:
+                data = json.loads(AD_CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {"enabled": False}
+
+    def _save_ad_config(self, cfg: dict) -> dict:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self.ad_config = dict(cfg)
+        AD_CONFIG_PATH.write_text(json.dumps(self.ad_config, indent=2), encoding="utf-8")
+        return self.ad_config
 
     def _merged_topic_choices(self) -> List[str]:
         out: List[str] = []
@@ -441,13 +555,20 @@ class BotController:
         }
 
     def _build_selection_keyboard(self) -> dict:
+        ad_on = bool(self.ad_config.get("enabled"))
+        ad_brand = str(self.ad_config.get("brand") or "").strip()[:12]
+        ad_lbl = f"End AD: ON ({ad_brand})" if (ad_on and ad_brand) else ("End AD: ON" if ad_on else "End AD: OFF")
         return {
             "inline_keyboard": [
                 [
                     {"text": f"Auto Top {self.min_stories} Video", "callback_data": "sel:auto5"},
                     {"text": "Change Topics", "callback_data": "sel:topics"},
                     {"text": "Refresh", "callback_data": "sel:refresh"},
-                ]
+                ],
+                [
+                    {"text": ad_lbl, "callback_data": "sel:toggle_ad"},
+                    {"text": "Set / Edit AD", "callback_data": "sel:set_ad"},
+                ],
             ]
         }
 
@@ -509,11 +630,11 @@ class BotController:
                 candidates,
                 skip_titles=self.skipped_titles,
                 category_hint=category_hint,
-                limit=10,
+                limit=12,
                 preferred_topics=active_topics,
             )
             if not pool:
-                self._notify("No new 2+ source corroborated stories found right now.")
+                self._notify("No new 2+ source same-day/12h corroborated stories found right now.")
                 return
             self.pending_pool = pool
             self.selected_indices.clear()
@@ -525,10 +646,16 @@ class BotController:
                 if self.selection_timeout_sec >= 60
                 else ""
             )
-            lines = [f"Step 2/2 — Pick at least {self.min_stories} stories for your {lang.upper()} video:\n"]
+            lines = [f"Step 2/2 — Pick {self.min_stories} to {self.max_stories} stories for your {lang.upper()} video:\n"]
             for idx, item in enumerate(pool):
-                lines.append(f"{idx + 1}. [{item.get('category', 'News')}] {item['headline']} ({item.get('source_count', 2)} sources)")
-            lines.append(f"\nReply with comma-separated numbers (e.g. '1, 2, 4, 6, 8'), or tap Auto Top {self.min_stories}.")
+                age_tag = item.get("freshness_label") or (f"{item['min_age_hours']}h ago" if "min_age_hours" in item else "fresh")
+                lines.append(f"{idx + 1}. [{item.get('category', 'News')}] {item['headline']} ({item.get('source_count', 2)} sources, {age_tag})")
+            ad_note = (
+                f"\nEnd AD: ON ({self.ad_config.get('brand') or 'Custom'})"
+                if self.ad_config.get("enabled")
+                else "\nEnd AD: OFF (tap Set AD or send /ad anytime)"
+            )
+            lines.append(f"\nReply with {self.min_stories}-{self.max_stories} comma-separated numbers (e.g. '1, 2, 4, 6, 8'), or tap Auto Top {self.min_stories}.{ad_note}")
             if timeout_note:
                 lines.append(timeout_note)
             self.menu_msg_id = self._notify("\n".join(lines), reply_markup=self._build_selection_keyboard())
@@ -554,7 +681,7 @@ class BotController:
         self._menu_handled = True
         self.input_stage = ""
         self._cancel_selection_timer()
-        chosen = [self.pending_pool[i] for i in sorted(self.selected_indices) if 0 <= i < len(self.pending_pool)]
+        chosen = [self.pending_pool[i] for i in sorted(self.selected_indices) if 0 <= i < len(self.pending_pool)][: self.max_stories]
         lang = self.pending_language
         with self.lock:
             with _ProgressTracker(self, f"1/4 Scripting your {len(chosen)} selected stories via Free LLM ({lang.upper()})...") as tracker:
@@ -569,13 +696,43 @@ class BotController:
                     handle=self.handle,
                     language=lang,
                     story_count=len(chosen),
+                    voice_mode=self.voice_mode,
                     selected_candidates=chosen,
+                    ad_config=self.ad_config,
+                    template=self.template_mode,
                 )
+                self._check_stopped()
                 tracker.update(f"2/4 Picked '{story.get('title')}' ({provider}). Preparing audio...")
-                report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
+                report_lines = self._render_with_stop(story, lambda s: tracker.update(f"3/4 {s}"))
+                self._check_stopped()
                 tracker.begin_upload("4/4 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
                 tracker.finish("Done! Review your video below.")
+
+    def _render_with_stop(self, story: dict, progress_cb: Optional[Any] = None) -> List[str]:
+        global _ACTIVE_CANCEL_EVENT
+        prev = _ACTIVE_CANCEL_EVENT
+        _ACTIVE_CANCEL_EVENT = self.stop_job_event
+        try:
+            return render_verified_story(story, progress_cb=progress_cb)
+        finally:
+            _ACTIVE_CANCEL_EVENT = prev
+
+    def _check_stopped(self) -> None:
+        if self.stop_job_event.is_set():
+            raise JobCancelled("Stopped by user (/stop)")
+
+    def request_stop(self) -> None:
+        """Cancel any active background task and any pending selection timer immediately."""
+        self.stop_job_event.set()
+        self._menu_handled = True
+        self.input_stage = ""
+        self._cancel_selection_timer()
+        if self.busy:
+            stage = self.current_stage
+            self._notify(f"Stopping active task in between ({stage})...")
+        else:
+            self._notify("Stopped. Idle and ready — send /new anytime.")
 
     def run_in_background(self, fn: Any, *args: Any, **kwargs: Any) -> None:
         """Execute slow tasks on a worker thread so Telegram polling stays responsive."""
@@ -583,19 +740,25 @@ class BotController:
             stage = self.current_stage
             low_stage = stage.lower()
             if "fetch" in low_stage or "topic" in low_stage:
-                self._notify(f"Please wait — {stage}\nYour news list will appear in a moment.")
+                self._notify(f"Please wait — {stage}\nYour news list will appear in a moment. (Send /stop to cancel)")
             elif any(k in low_stage for k in ("scripting", "audio", "voiceover", "render", "visual", "upload", "rewrit")):
-                self._notify(f"Please wait — {stage}\nI'll send the video as soon as it's ready!")
+                self._notify(f"Please wait — {stage}\nI'll send the video as soon as it's ready! (Send /stop to cancel)")
             else:
-                self._notify(f"Please wait — {stage}\nI'll reply as soon as it's done.")
+                self._notify(f"Please wait — {stage}\nI'll reply as soon as it's done. (Send /stop to cancel)")
             return
 
+        self.stop_job_event.clear()
         self.busy = True
         self.current_stage = "Processing your request..."
 
         def _worker() -> None:
             try:
                 fn(*args, **kwargs)
+            except JobCancelled:
+                if self._active_tracker is not None:
+                    self._active_tracker.finish("Stopped by user (/stop).")
+                else:
+                    self._notify("Stopped by user (/stop).")
             except (VerificationError, Exception) as exc:
                 self._notify(f"Background task failed: {exc}")
             finally:
@@ -623,6 +786,7 @@ class BotController:
                     custom_topics=self.custom_topics,
                     state_path=STATE_PATH,
                 )
+                self._check_stopped()
                 if candidates.get("corroborated_count", 0) == 0:
                     tracker.update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
                     return
@@ -635,10 +799,15 @@ class BotController:
                     category_hint=category_hint,
                     skip_titles=self.skipped_titles,
                     language=lang,
-                    story_count=count,
+                    story_count=min(self.max_stories, count),
+                    voice_mode=self.voice_mode,
+                    ad_config=self.ad_config,
+                    template=self.template_mode,
                 )
+                self._check_stopped()
                 tracker.update(f"3/5 Picked '{story.get('title')}' ({provider}). Preparing audio...")
-                report_lines = render_verified_story(story, progress_cb=lambda s: tracker.update(f"4/5 {s}"))
+                report_lines = self._render_with_stop(story, lambda s: tracker.update(f"4/5 {s}"))
+                self._check_stopped()
                 tracker.begin_upload("5/5 Uploading finished Reel to Telegram...")
                 self._deliver_preview(story, report_lines, provider)
                 tracker.finish("Done! Review your video below.")
@@ -647,18 +816,101 @@ class BotController:
         cmd = text.strip()
         low = cmd.lower()
 
+        if low in ("/stop", "stop", "abort", "/abort"):
+            self.request_stop()
+            return
+
         if low in ("/start", "/help", "help"):
             self._notify(
-                "Vibe Pettige Bot V4 Ready!\n"
-                "- /new: Step 1 pick topic numbers -> Step 2 pick 5+ news numbers (comma-separated)\n"
-                "- /menu: Jump straight to the latest 10-story news list\n"
+                "Vibe Pettige Bot V5 Ready!\n"
+                "- /new: Step 1 pick topic numbers -> Step 2 pick 5 to 7 news numbers (same-day or <=12h fresh!)\n"
+                "- /stop: Stop active video generation/rendering in between anytime\n"
+                "- /menu: Jump straight to the latest 12-story news list\n"
                 "- /topics gold, share market, ipl, olympics (view or set search topics)\n"
+                "- /ad: Add/edit optional End AD (send Brand | Offer | Pitch | CTA or a photo+caption; /ad on|off|clear)\n"
+                "- /voice bunty | dual | dual_bunty (switch between free Bunty male voice & Dual-Host banter)\n"
+                "- /template auto | cyber | breaking | gold | slate | magazine (daily theme)\n"
                 "- /channels: Check Instagram, Facebook & YouTube publishing connection status\n"
-                "- /new hindi | /new kannada | /new tamil | /new telugu\n"
-                "- /new auto (auto-pick top 5), /new single (1 deep-dive)\n"
-                "- /status: Check current draft or live background progress\n"
-                "- Reply with comma-separated numbers (e.g. '1, 3, 5, 7, 9') or edit ('translate to Hindi')\n"
+                "- /new hindi | /new kannada | /new tamil | /new telugu | /new auto\n"
+                "- /status: Check draft, voice, template, AD & background progress\n"
                 "- Reply 'post' (or tap Post All) to approve & publish"
+            )
+            return
+
+        if low.startswith("/voice"):
+            arg = cmd[6:].strip().lower()
+            if arg in ("bunty", "dual", "dual_host", "dual_bunty", "single", "single_host"):
+                mode = "dual_host" if arg == "dual" else ("single_host" if arg == "single" else arg)
+                self.voice_mode = mode
+                self._write_state({"voice_mode": mode})
+                self._notify(f"Voice preset set to: {mode}")
+            else:
+                self._notify(
+                    f"Current voice preset: {self.voice_mode}\n"
+                    "Switch anytime:\n"
+                    "- /voice bunty (Free punchy Indian male Edge TTS)\n"
+                    "- /voice dual (Default alternating Male + Female banter)\n"
+                    "- /voice dual_bunty (Bunty male + Expressive female banter)"
+                )
+            return
+
+        if low.startswith("/template"):
+            arg = cmd[9:].strip().lower()
+            valid_tmpls = ("auto", "cyber", "cyber_midnight", "breaking", "breaking_red", "gold", "stadium", "stadium_gold", "slate", "editorial", "clean_slate", "magazine", "sunset", "sunset_magazine")
+            if arg in valid_tmpls:
+                self.template_mode = arg
+                self._write_state({"template_mode": arg})
+                self._notify(f"Video template set to: {arg}")
+            else:
+                self._notify(
+                    f"Current template: {self.template_mode}\n"
+                    "Options: /template auto | cyber | breaking | gold | slate | magazine"
+                )
+            return
+
+        if low.startswith("/ad"):
+            arg = cmd[3:].strip()
+            arg_low = arg.lower()
+            if not arg:
+                self.input_stage = "ad"
+                cur = self.ad_config
+                status_line = f"Current AD: {'ON' if cur.get('enabled') else 'OFF'} ({cur.get('brand') or 'Not set'})"
+                self._notify(
+                    f"{status_line}\n\n"
+                    "Just reply with ONE simple sentence for your AD — no special format needed!\n"
+                    "Example: Vibe Store 20% off cricket shirts, link in bio\n"
+                    "Or send a photo (with or without caption)!\n\n"
+                    "Shortcuts: /ad on | /ad off | /ad clear"
+                )
+                return
+            if arg_low == "on":
+                if not (self.ad_config.get("headline") or self.ad_config.get("brand") or self.ad_config.get("image_path")):
+                    self._notify("No AD saved yet. Just send `/ad your promo sentence` first.")
+                    return
+                self._save_ad_config({**self.ad_config, "enabled": True})
+                self._notify(f"End AD enabled: {self.ad_config.get('brand') or self.ad_config.get('headline')}")
+                return
+            if arg_low == "off":
+                self._save_ad_config({**self.ad_config, "enabled": False})
+                self._notify("End AD disabled for upcoming videos.")
+                return
+            if arg_low == "clear":
+                if AD_BANNER_PATH.exists():
+                    AD_BANNER_PATH.unlink(missing_ok=True)
+                self._save_ad_config({"enabled": False})
+                self._notify("Cleared saved AD details & banner image.")
+                return
+            if arg_low == "status":
+                self._notify(f"End AD Status:\n{json.dumps(self.ad_config, indent=2)}")
+                return
+            target_lang = detect_language_from_text(arg) or self.pending_language or self.default_language
+            saved_ad = self._save_ad_config(_parse_ad_details(arg, self.ad_config, language=target_lang))
+            self.input_stage = ""
+            self._notify(
+                f"Saved & enabled End AD!\n"
+                f"Brand: {saved_ad['brand']}\nHeadline: {saved_ad['headline']}\n"
+                f"Voice line: {saved_ad['narration']}\nCTA: {saved_ad['cta']}\n"
+                "(Will be added at the end of your next video — tap End AD: OFF or send /ad off anytime.)"
             )
             return
 
@@ -712,8 +964,10 @@ class BotController:
             if STORY_PATH.exists():
                 title = json.loads(STORY_PATH.read_text(encoding="utf-8")).get("title", "")
             busy_line = f"\nBackground job: {self.current_stage}" if self.busy else "\nBackground job: Idle"
+            ad_str = f"ON ({self.ad_config.get('brand') or 'Custom'})" if self.ad_config.get("enabled") else "OFF"
             self._notify(
                 f"Current draft: {title or 'None'}\nVideo ready: {exists}"
+                f"\nVoice: {self.voice_mode} | Template: {self.template_mode} | End AD: {ad_str}"
                 f"\nActive topics: {', '.join(self.custom_topics)}{busy_line}"
             )
             return
@@ -748,6 +1002,19 @@ class BotController:
                             if st_title:
                                 self.skipped_titles.append(st_title)
             self.present_news_menu()
+            return
+
+        # Guided AD text input handler
+        if self.input_stage == "ad":
+            target_lang = detect_language_from_text(cmd) or self.pending_language or self.default_language
+            saved_ad = self._save_ad_config(_parse_ad_details(cmd, self.ad_config, language=target_lang))
+            self.input_stage = ""
+            self._notify(
+                f"Saved & enabled End AD!\n"
+                f"Brand: {saved_ad['brand']}\nHeadline: {saved_ad['headline']}\n"
+                f"Voice line: {saved_ad['narration']}\nCTA: {saved_ad['cta']}\n"
+                "Now send story numbers from your list or /new to generate!"
+            )
             return
 
         # Step 1 handler: user is choosing news topics via comma-separated numbers or custom text
@@ -786,6 +1053,12 @@ class BotController:
             nums = [int(n) - 1 for n in re.findall(r"\d+", cmd)]
             valid = [n for n in dict.fromkeys(nums) if 0 <= n < len(self.pending_pool)]
             if valid:
+                if len(valid) > self.max_stories:
+                    self._notify(
+                        f"You picked {len(valid)} stories — maximum is {self.max_stories} to stay inside Facebook's 90s Reel limit. "
+                        f"Trimming to your first {self.max_stories} picks..."
+                    )
+                    valid = valid[: self.max_stories]
                 self.selected_indices = set(valid)
                 if len(self.selected_indices) >= self.min_stories:
                     self.generate_from_selection()
@@ -793,10 +1066,10 @@ class BotController:
                     picked_str = ", ".join(str(n + 1) for n in valid)
                     self._notify(
                         f"You picked {len(self.selected_indices)}/{self.min_stories} stories ({picked_str}). "
-                        f"Please reply with at least {self.min_stories} comma-separated numbers (e.g. '1, 2, 3, 4, 5')."
+                        f"Please reply with {self.min_stories} to {self.max_stories} comma-separated numbers (e.g. '1, 2, 3, 4, 5')."
                     )
                 return
-            self._notify(f"Please reply with comma-separated numbers between 1 and {len(self.pending_pool)} (at least {self.min_stories}).")
+            self._notify(f"Please reply with comma-separated numbers between 1 and {len(self.pending_pool)} ({self.min_stories}-{self.max_stories} stories).")
             return
 
         # Free-form chat edit via Free LLM
@@ -815,9 +1088,11 @@ class BotController:
                     candidates = fetch_verified_candidates(CANDIDATES_PATH, HISTORY_PATH)
                     topic_q = f"{current_story.get('title', '')} {cmd}"
                     candidates["topic_recheck_results"] = fetch_topic_context(topic_q)
-                revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle)
+                revised, provider = revise_story(current_story, cmd, candidates, handle=self.handle, ad_config=self.ad_config)
+                self._check_stopped()
                 tracker.update(f"2/4 Updated script via {provider}. Preparing audio...")
-                report_lines = render_verified_story(revised, progress_cb=lambda s: tracker.update(f"3/4 {s}"))
+                report_lines = self._render_with_stop(revised, lambda s: tracker.update(f"3/4 {s}"))
+                self._check_stopped()
                 tracker.begin_upload("4/4 Uploading updated Reel to Telegram...")
                 self._deliver_preview(revised, report_lines, provider)
                 tracker.finish("Done! Review your updated video below.")
@@ -896,7 +1171,7 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
     sched.start()
 
     offset = 0
-    controller._notify("Bot V4 online! Scheduled for 11:00 AM & 7:00 PM IST. Send /new anytime for the news checklist.")
+    controller._notify("Vibe Pettige Bot V5 online! Scheduled for 11:00 AM & 7:00 PM IST. Send /new anytime for the news checklist.")
     try:
         while True:
             try:
@@ -939,6 +1214,21 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                         elif action == "sel:refresh":
                             tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Refreshing news..."})
                             controller.run_in_background(controller.present_news_menu, language=controller.pending_language)
+                        elif action == "sel:toggle_ad":
+                            has_ad = bool(controller.ad_config.get("headline") or controller.ad_config.get("brand") or controller.ad_config.get("image_path"))
+                            if not has_ad:
+                                tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Send AD details first..."})
+                                controller.handle_chat_command("/ad")
+                            else:
+                                new_on = not bool(controller.ad_config.get("enabled"))
+                                controller._save_ad_config({**controller.ad_config, "enabled": new_on})
+                                tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": f"End AD: {'ON' if new_on else 'OFF'}"})
+                                if controller.menu_msg_id is not None:
+                                    for cid in controller.chat_ids:
+                                        tg.edit_reply_markup(cid, controller.menu_msg_id, controller._build_selection_keyboard())
+                        elif action == "sel:set_ad":
+                            tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Reply with your AD details!"})
+                            controller.handle_chat_command("/ad")
                         else:
                             tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Got it! Working in background..."})
                             if action == "action:post":
@@ -963,9 +1253,32 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                             if msg_chat:
                                 print(f"[TG] Unauthorized chat_id={msg_chat} messaged bot (add to TELEGRAM_CHAT_ID in .env)", flush=True)
                             continue
+                        photos = msg.get("photo")
+                        caption_txt = str(msg.get("caption") or "").strip()
+                        if photos and (controller.input_stage == "ad" or caption_txt.lower().startswith("/ad")):
+                            best_photo = photos[-1]
+                            saved_p = tg.download_photo(str(best_photo.get("file_id", "")), AD_BANNER_PATH)
+                            clean_cap = caption_txt[3:].strip() if caption_txt.lower().startswith("/ad") else caption_txt
+                            target_lang = controller.pending_language or controller.default_language
+                            base_cfg = _parse_ad_details(clean_cap, controller.ad_config, language=target_lang) if clean_cap else {**controller.ad_config, "enabled": True}
+                            if saved_p:
+                                base_cfg["image_path"] = str(saved_p)
+                            saved_ad = controller._save_ad_config(base_cfg)
+                            controller.input_stage = ""
+                            controller._notify(
+                                f"Saved AD photo & details! End AD is now ON.\n"
+                                f"Brand: {saved_ad.get('brand') or 'Promo'} | CTA: {saved_ad.get('cta') or 'LINK IN BIO'}"
+                            )
+                            continue
                         text = msg.get("text", "").strip()
                         if text:
-                            if text.lower() in ("/start", "/help", "help", "/status", "/channels", "channels", "cancel", "/cancel") or text.lower().strip() == "/topics":
+                            tlow = text.lower().strip()
+                            if (
+                                tlow in ("/start", "/help", "help", "/status", "/channels", "channels", "cancel", "/cancel", "/stop", "stop", "/abort", "abort", "/topics")
+                                or tlow.startswith("/voice")
+                                or tlow.startswith("/template")
+                                or tlow in ("/ad", "/ad on", "/ad off", "/ad clear", "/ad status")
+                            ):
                                 controller.handle_chat_command(text)
                             else:
                                 controller.run_in_background(controller.handle_chat_command, text)

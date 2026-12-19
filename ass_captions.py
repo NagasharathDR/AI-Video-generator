@@ -111,7 +111,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},50,&H00FFFFFF,&H00FFFFFF,&H00141826,&H550A0E1A,-1,0,0,0,100,100,0,0,3,16,0,2,60,60,415,1
+Style: Caption,{font_name},50,&H00FFFFFF,&H00FFFFFF,&H00141826,&H550A0E1A,-1,0,0,0,100,100,0,0,3,16,0,2,60,60,460,1
 Style: Headline,{font_name},64,&H00FFFFFF,&H00FFFFFF,&H000A0F1E,&H00000000,-1,0,0,0,100,100,0,0,1,4,2,5,90,90,40,1
 Style: Subtext,{font_name},36,&H00E8D4C2,&H00FFFFFF,&H000A0F1E,&H00000000,0,0,0,0,100,100,0,0,1,3,1,5,100,100,40,1
 Style: Tag,{font_name},30,&H001C140A,&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,1,0,0,5,40,40,20,1
@@ -206,6 +206,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 events.append(
                     f"Dialogue: 2,{t0},{t1},Subtext,,0,0,0,,{{\\pos(540,{cy + 166})\\fad(140,60)}}{lbl}"
                 )
+            elif vis == "sponsor_ad":
+                brand = str(sc.get("ad_brand") or "").strip()
+                cta = str(sc.get("ad_cta") or "").strip()
+                if brand and not brand.isascii():
+                    events.append(
+                        f"Dialogue: 2,{t0},{t1},PollOption,,0,0,0,,{{\\an5\\pos(540,{cy - 44})\\fad(140,60)}}{_escape_ass(brand)}"
+                    )
+                if cta and not cta.isascii():
+                    events.append(
+                        f"Dialogue: 2,{t0},{t1},Tag,,0,0,0,,{{\\pos(540,{cy + 39})\\fad(140,60)}}{_escape_ass(cta)}"
+                    )
 
     out_ass.parent.mkdir(parents=True, exist_ok=True)
     out_ass.write_text(header + "\n".join(events) + "\n", encoding="utf-8-sig")
