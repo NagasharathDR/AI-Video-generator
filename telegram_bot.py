@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import http.server
 import json
 import mimetypes
 import os
@@ -32,8 +33,8 @@ from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-OUTPUT_DIR = BASE_DIR / "output"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data"))).resolve()
+OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", str(BASE_DIR / "output"))).resolve()
 HISTORY_PATH = DATA_DIR / "history.json"
 CANDIDATES_PATH = OUTPUT_DIR / "news_candidates.json"
 STORY_PATH = BASE_DIR / "story.json"
@@ -440,6 +441,7 @@ class BotController:
         state = self._read_state()
         state.update(updates)
         STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        push_state_to_gist_async()
         return state
 
     def _load_ad_config(self) -> dict:
@@ -456,6 +458,7 @@ class BotController:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         self.ad_config = dict(cfg)
         AD_CONFIG_PATH.write_text(json.dumps(self.ad_config, indent=2), encoding="utf-8")
+        push_state_to_gist_async()
         return self.ad_config
 
     def _merged_topic_choices(self) -> List[str]:
@@ -1119,6 +1122,7 @@ class BotController:
                         sources=sources,
                         platforms=platforms,
                     )
+            push_state_to_gist_async()
             summary = "\n".join(f"- {k}: {v}" for k, v in results.items())
             self._notify(f"Approved & logged to no-repeat history!\n\nPlatform Status:\n{summary}")
 
@@ -1282,6 +1286,13 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                                 controller.handle_chat_command(text)
                             else:
                                 controller.run_in_background(controller.handle_chat_command, text)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 409:
+                    print("[TG] HTTP 409 Conflict: another telegram_bot instance is running; retrying in 8s...", flush=True)
+                    time.sleep(8)
+                else:
+                    print(f"[TG] HTTP {exc.code} in polling loop: {exc}", flush=True)
+                    time.sleep(5)
             except urllib.error.URLError:
                 time.sleep(5)
             except Exception as exc:
@@ -1291,17 +1302,143 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
         stop_event.set()
 
 
-def main() -> None:
+_GIST_STATE_FILES = ("history.json", "bot_state.json", "ad_config.json")
+
+
+def _gist_creds() -> Optional[tuple[str, str]]:
+    gist_id = os.getenv("STATE_GIST_ID", "").strip()
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    if gist_id and token:
+        return gist_id, token
+    return None
+
+
+def sync_state_from_gist(data_dir: Optional[Path] = None) -> bool:
+    """Restore persistent bot JSON files from a private GitHub Gist if configured."""
+    creds = _gist_creds()
+    if not creds:
+        return False
+    gist_id, token = creds
+    target_dir = data_dir or DATA_DIR
+    req = urllib.request.Request(
+        f"https://api.github.com/gists/{gist_id}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "VibePettigeBot/5",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        files = payload.get("files") or {}
+        restored = 0
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for name in _GIST_STATE_FILES:
+            entry = files.get(name)
+            if isinstance(entry, dict) and entry.get("content"):
+                (target_dir / name).write_text(str(entry["content"]), encoding="utf-8")
+                restored += 1
+        print(f"[STATE] Synced {restored} file(s) from GitHub Gist {gist_id}", flush=True)
+        return restored > 0
+    except Exception as exc:
+        print(f"[STATE] Gist restore skipped/failed: {exc}", flush=True)
+        return False
+
+
+def push_state_to_gist(data_dir: Optional[Path] = None) -> bool:
+    """Persist bot JSON state files back to a private GitHub Gist if configured."""
+    creds = _gist_creds()
+    if not creds:
+        return False
+    gist_id, token = creds
+    target_dir = data_dir or DATA_DIR
+    files_payload: Dict[str, dict] = {}
+    for name in _GIST_STATE_FILES:
+        fp = target_dir / name
+        if fp.exists():
+            content = fp.read_text(encoding="utf-8").strip()
+            if content:
+                files_payload[name] = {"content": content}
+    if not files_payload:
+        return False
+    body = json.dumps({"files": files_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.github.com/gists/{gist_id}",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "VibePettigeBot/5",
+        },
+        method="PATCH",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except Exception as exc:
+        print(f"[STATE] Gist push failed: {exc}", flush=True)
+        return False
+
+
+def push_state_to_gist_async() -> None:
+    if _gist_creds():
+        threading.Thread(target=push_state_to_gist, daemon=True).start()
+
+
+def _start_health_server(controller: BotController, port: int) -> http.server.ThreadingHTTPServer:
+    """Start lightweight /health HTTP server for cloud platform readiness probes."""
+
+    class _HealthHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path not in ("/", "/health"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            payload = json.dumps(
+                {
+                    "status": "ok",
+                    "stage": controller.current_stage,
+                    "voice": controller.voice_mode,
+                    "template": controller.template_mode,
+                    "busy": controller.busy,
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args: object) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", port), _HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"[HEALTH] Listening on :{port}/health", flush=True)
+    return server
+
+
+def create_controller() -> tuple[BotController, Optional[TelegramClient]]:
+    """Load .env, restore optional Gist state, and return (controller, tg_client)."""
     load_dotenv(BASE_DIR / ".env")
+    sync_state_from_gist()
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    tg = TelegramClient(token) if token and chat_id else None
+    controller = BotController(tg=tg, chat_id=chat_id)
+    return controller, tg
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description="Daily Reel Telegram Bot & Scheduler")
     parser.add_argument("--run-once", action="store_true", help="Run one news selection + render cycle and exit")
     parser.add_argument("--category", default=None, help="Optional category filter (India, Geopolitics, Cricket/IPL)")
     args = parser.parse_args()
 
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    tg = TelegramClient(token) if token and chat_id else None
-    controller = BotController(tg=tg, chat_id=chat_id)
+    controller, tg = create_controller()
 
     if args.run_once:
         controller.generate_and_send(category_hint=args.category)
@@ -1309,6 +1446,11 @@ def main() -> None:
 
     if not tg:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env before starting Telegram bot.")
+
+    health_port_raw = (os.getenv("PORT") or os.getenv("HEALTH_PORT") or "").strip()
+    if health_port_raw.isdigit() and int(health_port_raw) > 0:
+        _start_health_server(controller, int(health_port_raw))
+
     run_polling(controller, tg)
 
 

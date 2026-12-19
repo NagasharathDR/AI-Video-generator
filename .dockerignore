@@ -1,0 +1,14 @@
+.venv/
+.git/
+.github/
+.env
+client_secrets.json
+token.json
+data/
+output/
+__pycache__/
+*.py[cod]
+*.mp4
+*.mp3
+*.wav
+preview_*.png

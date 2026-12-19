@@ -1,0 +1,26 @@
+name: HF Space Keepalive
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Hugging Face Space URL
+        env:
+          HF_SPACE_URL: ${{ secrets.HF_SPACE_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_SPACE_URL" ]; then
+            echo "HF_SPACE_URL secret not set; skipping keepalive ping."
+            exit 0
+          fi
+          if [ -n "$HF_TOKEN" ]; then
+            code=$(curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $HF_TOKEN" "$HF_SPACE_URL")
+          else
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "$HF_SPACE_URL")
+          fi
+          echo "Keepalive HTTP status: $code"
