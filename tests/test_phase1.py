@@ -1144,11 +1144,12 @@ class V2PipelineTests(unittest.TestCase):
                 creds = load_youtube_oauth(secrets_path=missing_sec, token_path=missing_tok)
                 self.assertEqual(creds, ("cid_env", "csec_env", "rtok_env"))
 
-        # 4) Gradio status markdown never leaks secret tokens
+        # 4) Gradio status markdown never leaks secret tokens & ZeroGPU hook callable
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123456:SECRET_SHOULD_NOT_APPEAR"}):
             md = space_app.build_status_markdown()
             self.assertIn("Publishing Channels", md)
             self.assertNotIn("SECRET_SHOULD_NOT_APPEAR", md)
+            self.assertIn("ZeroGPU ready", space_app.gpu_probe())
 
 
 if __name__ == "__main__":

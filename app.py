@@ -11,6 +11,18 @@ from typing import Optional
 from publishers.manager import get_connection_status
 from telegram_bot import BotController, IST, TelegramClient, create_controller, run_polling
 
+try:
+    import spaces  # Pre-installed in Hugging Face ZeroGPU Spaces
+except ImportError:
+    class _NoopSpaces:
+        @staticmethod
+        def GPU(*args, **kwargs):
+            if args and callable(args[0]) and len(args) == 1 and not kwargs:
+                return args[0]
+            return lambda fn: fn
+
+    spaces = _NoopSpaces()  # type: ignore[assignment]
+
 _START_LOCK = threading.Lock()
 _CONTROLLER: Optional[BotController] = None
 _TG_CLIENT: Optional[TelegramClient] = None
@@ -74,6 +86,12 @@ def build_status_markdown() -> str:
     )
 
 
+@spaces.GPU(duration=5)
+def gpu_probe() -> str:
+    """Minimal ZeroGPU hook required at startup on Hugging Face ZeroGPU Spaces."""
+    return "ZeroGPU ready (Vibe Pettige pipeline runs on CPU + FFmpeg)."
+
+
 def main() -> None:
     import gradio as gr
 
@@ -83,6 +101,9 @@ def main() -> None:
         status_md = gr.Markdown(build_status_markdown)
         refresh_btn = gr.Button("Refresh Status")
         refresh_btn.click(fn=build_status_markdown, outputs=status_md)
+        gpu_out = gr.Textbox(label="ZeroGPU Hook", value="Ready (CPU + FFmpeg mode)")
+        gpu_btn = gr.Button("Verify ZeroGPU Hook")
+        gpu_btn.click(fn=gpu_probe, outputs=gpu_out)
 
     port = int(os.getenv("PORT") or os.getenv("GRADIO_SERVER_PORT") or "7860")
     demo.launch(server_name="0.0.0.0", server_port=port)
