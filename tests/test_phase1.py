@@ -1287,6 +1287,70 @@ class V2PipelineTests(unittest.TestCase):
             self.assertIn(out_story["scenes"][0]["mood"], ("smirk", "shock"))
             self.assertIn(out_story["scenes"][0]["sfx"], ("boing", "pop"))
 
+    def test_llm_news_quality_gate_and_min_20_selection(self) -> None:
+        import telegram_bot
+        from fetch_news import is_seo_boilerplate
+        from llm_brain import filter_quality_news_with_llm
+
+        # 1) Pre-filter blocks SEO boilerplate while preserving real breaking gold news
+        self.assertTrue(is_seo_boilerplate("Today's Gold Rates Check Your City: 18, 22 & 24 carat prices updated"))
+        self.assertTrue(is_seo_boilerplate("Gold & Silver 2026 Looking Ahead"))
+        self.assertFalse(is_seo_boilerplate("Gold plunges Rs 2,500 per 10g after US Fed signals fewer rate cuts"))
+
+        # 2) LLM reviewer rejects incomplete headlines like "check this below" and keeps 22 real stories
+        mixed_pool = [
+            {
+                "headline": "Top stocks to watch today: check this below before market opens",
+                "category": "Tech/Business",
+                "source_count": 5,
+                "min_age_hours": 1.0,
+                "weight_score": 140.0,
+                "sources": [{"source": "Mint", "title": "t", "summary": "Check full list below", "link": "https://a.com"}],
+            }
+        ] + [
+            {
+                "headline": f"ISRO & RBI announce concrete milestone #{i} with Rs {100 + i} crore outlay",
+                "category": "India" if i % 2 == 0 else "Tech/Business",
+                "source_count": 4,
+                "min_age_hours": 2.0,
+                "weight_score": 120.0 - i,
+                "sources": [{"source": "The Hindu", "title": f"S{i}", "summary": f"Full policy details #{i}.", "link": f"https://b.com/{i}"}],
+            }
+            for i in range(1, 24)
+        ]
+
+        keep_all_real = list(range(1, len(mixed_pool)))
+        with patch(
+            "llm_brain.call_free_llm_json",
+            return_value=({"keep_indices": keep_all_real, "rejected": [{"index": 0, "reason": "incomplete"}]}, "Gemini Free"),
+        ):
+            reviewed = filter_quality_news_with_llm(mixed_pool, min_keep=20)
+            self.assertGreaterEqual(len(reviewed), 20)
+            self.assertFalse(any("check this below" in s["headline"].lower() for s in reviewed))
+
+        # 3) present_news_menu displays >= 20 LLM-reviewed stories cleanly (chunked safely if > 3600 chars)
+        long_cands = {
+            "corroborated_count": len(mixed_pool),
+            "corroborated_stories": mixed_pool,
+            "configured_topics": ["India", "Tech/Business"],
+        }
+        sent_msgs = []
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            bot = telegram_bot.BotController(tg=None, chat_id="")
+            bot._notify = lambda text, reply_markup=None: (sent_msgs.append((text, reply_markup)), 1)[1]  # type: ignore[method-assign]
+            with (
+                patch.object(telegram_bot, "CANDIDATES_PATH", tp / "cands.json"),
+                patch.object(telegram_bot, "HISTORY_PATH", tp / "hist.json"),
+                patch.object(telegram_bot, "STATE_PATH", tp / "state.json"),
+                patch("telegram_bot.fetch_verified_candidates", return_value=long_cands),
+                patch("telegram_bot.filter_quality_news_with_llm", return_value=mixed_pool[1:23]),
+            ):
+                bot.present_news_menu(language="en")
+                self.assertEqual(len(bot.pending_pool), 22)
+                self.assertTrue(all(len(msg) <= 4096 for msg, _ in sent_msgs))
+                self.assertIsNotNone(sent_msgs[-1][1])  # selection keyboard on final message
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

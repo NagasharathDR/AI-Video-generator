@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from audio_engine import LANGUAGE_VOICES, normalize_language
+from fetch_news import is_seo_boilerplate
 
 ALLOWED_VISUALS = (
     "cricket_ipl",
@@ -432,7 +433,7 @@ def select_diverse_pool(
     candidates_payload: dict,
     skip_titles: List[str] | None = None,
     category_hint: str | None = None,
-    limit: int = 12,
+    limit: int = 20,
     preferred_topics: List[str] | None = None,
 ) -> List[dict]:
     """Return a category-diverse list of non-repeating corroborated stories honoring configured topics."""
@@ -499,6 +500,60 @@ def select_diverse_pool(
             seen_hl.add(it["headline"])
     rest.sort(key=lambda s: s["weight_score"], reverse=True)
     return (pool + rest)[:limit]
+
+
+def filter_quality_news_with_llm(stories: List[dict], min_keep: int = 20) -> List[dict]:
+    """Review headlines+summaries via Free LLM and drop incomplete/SEO/clickbait items."""
+    clean = [
+        s for s in stories
+        if not is_seo_boilerplate(
+            str(s.get("headline", "")),
+            str((s.get("sources") or [{}])[0].get("summary", "")),
+        )
+    ]
+    if not clean:
+        return []
+
+    batch = clean[:45]
+    items_txt = "\n".join(
+        f"{idx}. {str(it.get('headline', '')).strip()} | "
+        f"{str((it.get('sources') or [{}])[0].get('summary', ''))[:130].strip()}"
+        for idx, it in enumerate(batch)
+    )
+    prompt = (
+        "You are a senior TV newsroom editor screening candidate stories for a daily news video.\n"
+        "Review each numbered item (headline | snippet) and REJECT any story that:\n"
+        "1. Lacks full, concrete news info in the headline/snippet (e.g., 'Check this below', 'Check your city', "
+        "'See full list', 'Here is why', 'Everything you need to know', 'Know details here').\n"
+        "2. Is recurring SEO rate-table/price-check boilerplate (e.g., 'Gold rate today: 18, 22 & 24 carat prices updated', "
+        "'Petrol/diesel price today in cities') WITHOUT an actual specific breaking event or price change.\n"
+        "3. Is an evergreen outlook ('2026 Looking Ahead'), horoscope, quiz, puzzle, or live scorecard with no news result.\n\n"
+        f"Candidates:\n{items_txt}\n\n"
+        f"Return ONLY valid JSON keeping all genuine, informative news stories (aim for at least {min_keep} good ones if available):\n"
+        '{"keep_indices": [0, 1, 3], "rejected": [{"index": 2, "reason": "incomplete SEO rate check"}]}'
+    )
+    try:
+        parsed, _prov = call_free_llm_json(prompt)
+        raw_keep = parsed.get("keep_indices")
+        if isinstance(raw_keep, list):
+            valid_idx = []
+            seen_i = set()
+            for x in raw_keep:
+                try:
+                    ix = int(x)
+                except Exception:
+                    continue
+                if 0 <= ix < len(batch) and ix not in seen_i:
+                    valid_idx.append(ix)
+                    seen_i.add(ix)
+            if valid_idx:
+                kept = [batch[ix] for ix in valid_idx]
+                if len(clean) > len(batch):
+                    kept.extend(clean[len(batch):])
+                return kept
+    except Exception:
+        pass
+    return clean
 
 
 def format_ad_from_freeform(raw_text: str, language: str = "en") -> dict:

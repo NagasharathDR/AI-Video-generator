@@ -27,7 +27,14 @@ from fetch_news import (
     parse_topics_text,
 )
 from history_store import HistoryStore
-from llm_brain import detect_language_from_text, format_ad_from_freeform, pick_and_write_story, revise_story, select_diverse_pool
+from llm_brain import (
+    detect_language_from_text,
+    filter_quality_news_with_llm,
+    format_ad_from_freeform,
+    pick_and_write_story,
+    revise_story,
+    select_diverse_pool,
+)
 from publishers.manager import SUPPORTED_PLATFORMS, get_connection_status, normalize_platforms, publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
@@ -645,15 +652,17 @@ class BotController:
                 custom_topics=active_topics,
                 state_path=STATE_PATH,
             )
-            pool = select_diverse_pool(
+            raw_pool = select_diverse_pool(
                 candidates,
                 skip_titles=self.skipped_titles,
                 category_hint=category_hint,
-                limit=12,
+                limit=36,
                 preferred_topics=active_topics,
             )
+            self.current_stage = "Reviewing headlines via Free LLM..."
+            pool = filter_quality_news_with_llm(raw_pool, min_keep=20)[:24]
             if not pool:
-                self._notify("No new 2+ source same-day/12h corroborated stories found right now.")
+                self._notify("No new 2+ source same-day/12h high-signal stories found right now.")
                 return
             self.pending_pool = pool
             self.selected_indices.clear()
@@ -665,7 +674,7 @@ class BotController:
                 if self.selection_timeout_sec >= 60
                 else ""
             )
-            lines = [f"Step 2/2 — Pick {self.min_stories} to {self.max_stories} stories for your {lang.upper()} video:\n"]
+            lines = [f"Step 2/2 — Pick {self.min_stories} to {self.max_stories} stories ({len(pool)} LLM-verified) for your {lang.upper()} video:\n"]
             for idx, item in enumerate(pool):
                 age_tag = item.get("freshness_label") or (f"{item['min_age_hours']}h ago" if "min_age_hours" in item else "fresh")
                 lines.append(f"{idx + 1}. [{item.get('category', 'News')}] {item['headline']} ({item.get('source_count', 2)} sources, {age_tag})")
@@ -677,9 +686,26 @@ class BotController:
             lines.append(f"\nReply with {self.min_stories}-{self.max_stories} comma-separated numbers (e.g. '1, 2, 4, 6, 8'), or tap Auto Top {self.min_stories}.{ad_note}")
             if timeout_note:
                 lines.append(timeout_note)
-            self.menu_msg_id = self._notify("\n".join(lines), reply_markup=self._build_selection_keyboard())
+            self.menu_msg_id = self._send_menu_lines(lines, reply_markup=self._build_selection_keyboard())
             if self.tg and self.chat_id:
                 self._schedule_selection_timer(token)
+
+    def _send_menu_lines(self, lines: List[str], reply_markup: Optional[dict] = None) -> Optional[int]:
+        full = "\n".join(lines)
+        if len(full) <= 3600:
+            return self._notify(full, reply_markup=reply_markup)
+        # Split cleanly across 2 Telegram messages when 20+ headlines exceed 3600 chars
+        chunk: List[str] = []
+        mid_sent = False
+        for ln in lines:
+            candidate = "\n".join(chunk + [ln])
+            if chunk and len(candidate) > 3500 and not mid_sent:
+                self._notify("\n".join(chunk))
+                chunk = [ln]
+                mid_sent = True
+            else:
+                chunk.append(ln)
+        return self._notify("\n".join(chunk), reply_markup=reply_markup)
 
     def toggle_selection(self, idx: int) -> str:
         if idx < 0 or idx >= len(self.pending_pool):
@@ -812,6 +838,10 @@ class BotController:
                     tracker.update("No new 2+ source corroborated stories found right now (or all recent ones already covered).")
                     return
 
+                clean_stories = filter_quality_news_with_llm(candidates.get("corroborated_stories", []), min_keep=15)
+                if clean_stories:
+                    candidates = {**candidates, "corroborated_stories": clean_stories, "corroborated_count": len(clean_stories)}
+
                 tracker.update(f"2/5 Picking top {count} non-repeating stories via Free LLM ({lang.upper()})...")
                 story, provider = pick_and_write_story(
                     candidates_payload=candidates,
@@ -846,7 +876,7 @@ class BotController:
                 "Vibe Pettige Bot V5 Ready!\n"
                 "- /new: Step 1 pick topic numbers -> Step 2 pick 5 to 7 news numbers (same-day or <=12h fresh!)\n"
                 "- /stop: Stop active video generation/rendering in between anytime\n"
-                "- /menu: Jump straight to the latest 12-story news list\n"
+                "- /menu: Jump straight to the latest 20+-story LLM-screened news list\n"
                 "- /topics gold, share market, ipl, olympics (view or set search topics)\n"
                 "- /ad: Add/edit optional End AD (send Brand | Offer | Pitch | CTA or a photo+caption; /ad on|off|clear)\n"
                 "- /voice bunty | dual | dual_bunty (switch between free Bunty male voice & Dual-Host banter)\n"

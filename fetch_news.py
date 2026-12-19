@@ -122,9 +122,27 @@ def build_topic_feeds(topics: List[str]) -> List[Tuple[str, str, str, Tuple[str,
         feeds.append((f"Bing: {topic}", cat, url_b, None))
     return feeds
 LOW_SIGNAL_PHRASES = (
-    "yearender", "horoscope", "panchang", "quiz", "crossword", "will hear",
-    "live updates:", "morning briefing", "evening wrap",
+    "yearender", "horoscope", "panchang", "rashifal", "quiz", "crossword", "will hear",
+    "live updates:", "morning briefing", "evening wrap", "looking ahead",
+    "check your city", "rates in your city", "check here", "see full list", "check below",
 )
+
+_SEO_RATE_PATTERNS = (
+    r"\b(?:gold|silver|petrol|diesel)\s+(?:rate|rates|price|prices)\s+today\b",
+    r"\bcheck\b.*\b(?:city|cities|carat|below|here)\b",
+    r"\b(?:18|22|24)\s*[,/&]*\s*(?:22|24)?\s*(?:carat|karat)\b.*\b(?:price|prices|rate|rates|updated|today)\b",
+    r"\blive\s+(?:cricket\s+)?score\b",
+    r"\beverything\s+you\s+need\s+to\s+know\b",
+)
+
+
+def is_seo_boilerplate(title: str, summary: str = "") -> bool:
+    """Detect recurring daily SEO rate tables, scorecards, and incomplete clickbait."""
+    t_low = " ".join((title or "").lower().split())
+    c_low = f"{t_low} {' '.join((summary or '').lower().split())}"
+    if any(p in t_low for p in ("horoscope", "panchang", "rashifal", "crossword", "quiz", "looking ahead")):
+        return True
+    return any(re.search(pat, c_low) for pat in _SEO_RATE_PATTERNS)
 
 
 def _parse_pub_info(pub_date: str, now_utc: Optional[datetime] = None) -> tuple[float, Optional[datetime]]:
@@ -255,7 +273,7 @@ def fetch_verified_candidates(
     def _fetch_one(spec: Tuple[str, str, str, Tuple[str, ...] | None]) -> Tuple[str, List[dict], str | None]:
         name, cat, url, kw_filter = spec
         try:
-            feed_lim = 25 if (focused and (name.startswith("Topic") or name.startswith("Bing:"))) else 14
+            feed_lim = 30 if (focused and (name.startswith("Topic") or name.startswith("Bing:"))) else 22
             return name, _fetch_feed(name, cat, url, kw_filter, limit=feed_lim), None
         except Exception as exc:
             return name, [], str(exc)
@@ -284,7 +302,8 @@ def fetch_verified_candidates(
 
     strict_items = [
         it for it in all_items
-        if is_within_freshness_window(_item_dt_ist(it), float(it.get("age_hours", 999.0)), now_ist=now_ist)
+        if not is_seo_boilerplate(it.get("title", ""), it.get("summary", ""))
+        and is_within_freshness_window(_item_dt_ist(it), float(it.get("age_hours", 999.0)), now_ist=now_ist)
     ]
 
     def _corroborate_pool(pool_items: List[dict]) -> List[dict]:
@@ -346,9 +365,13 @@ def fetch_verified_candidates(
         return out_stories
 
     corroborated = _corroborate_pool(strict_items)
-    if len(corroborated) < 5:
+    if len(corroborated) < 28:
         seen_hl = {s["headline"].lower().strip() for s in corroborated}
-        backup_24h_items = [it for it in all_items if float(it.get("age_hours", 999.0)) <= 24.0]
+        backup_24h_items = [
+            it for it in all_items
+            if float(it.get("age_hours", 999.0)) <= 24.0
+            and not is_seo_boilerplate(it.get("title", ""), it.get("summary", ""))
+        ]
         for st_extra in _corroborate_pool(backup_24h_items):
             if st_extra["headline"].lower().strip() not in seen_hl:
                 corroborated.append(st_extra)
