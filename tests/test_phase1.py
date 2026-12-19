@@ -1247,7 +1247,11 @@ class V2PipelineTests(unittest.TestCase):
                 bot.approve_and_post()
                 self.assertEqual(bot.last_failed_platforms, ["instagram"])
                 self.assertIsNotNone(sent_markups[-1])
-                self.assertIn("Retry Failed (IG)", json.dumps(sent_markups[-1]))
+                retry_json = json.dumps(sent_markups[-1])
+                self.assertIn("Retry Failed (IG)", retry_json)
+                self.assertIn("Post All (IG+FB+YT)", retry_json)
+                self.assertIn("YT + FB", retry_json)
+                self.assertIn("Make Funnier", retry_json)
 
                 mock_pub.return_value = {"instagram": "PUBLISHED (ig_media_id=33)"}
                 bot.handle_chat_command("/retry")

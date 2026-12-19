@@ -168,22 +168,26 @@ class TelegramClient:
             return json.loads(resp.read().decode("utf-8"))
 
 
+_PLATFORM_BUTTON_ROWS = [
+    [
+        {"text": "Only YT", "callback_data": "post:youtube"},
+        {"text": "Only FB", "callback_data": "post:facebook"},
+        {"text": "Only IG", "callback_data": "post:instagram"},
+    ],
+    [
+        {"text": "YT + FB", "callback_data": "post:youtube,facebook"},
+        {"text": "IG + FB", "callback_data": "post:instagram,facebook"},
+        {"text": "YT + IG", "callback_data": "post:youtube,instagram"},
+    ],
+]
+
 APPROVAL_KEYBOARD = {
     "inline_keyboard": [
         [
             {"text": "Post All (IG+FB+YT)", "callback_data": "post:all"},
             {"text": "Next Digest", "callback_data": "action:next"},
         ],
-        [
-            {"text": "Only YT", "callback_data": "post:youtube"},
-            {"text": "Only FB", "callback_data": "post:facebook"},
-            {"text": "Only IG", "callback_data": "post:instagram"},
-        ],
-        [
-            {"text": "YT + FB", "callback_data": "post:youtube,facebook"},
-            {"text": "IG + FB", "callback_data": "post:instagram,facebook"},
-            {"text": "YT + IG", "callback_data": "post:youtube,instagram"},
-        ],
+        *_PLATFORM_BUTTON_ROWS,
         [
             {"text": "Hindi", "callback_data": "lang:hi"},
             {"text": "Kannada", "callback_data": "lang:kn"},
@@ -1129,14 +1133,19 @@ class BotController:
     @staticmethod
     def _build_retry_keyboard(failed_platforms: List[str]) -> dict:
         short = {"youtube": "YT", "facebook": "FB", "instagram": "IG"}
-        failed_lbl = "+".join(short.get(p, p.upper()) for p in failed_platforms)
+        top_row = []
+        if failed_platforms:
+            failed_lbl = "+".join(short.get(p, p.upper()) for p in failed_platforms)
+            top_row.append({"text": f"Retry Failed ({failed_lbl})", "callback_data": "retry:failed"})
+        top_row.append({"text": "Post All (IG+FB+YT)", "callback_data": "post:all"})
         return {
             "inline_keyboard": [
-                [{"text": f"Retry Failed ({failed_lbl})", "callback_data": "retry:failed"}],
+                top_row,
+                *_PLATFORM_BUTTON_ROWS,
                 [
-                    {"text": "Only YT", "callback_data": "post:youtube"},
-                    {"text": "Only FB", "callback_data": "post:facebook"},
-                    {"text": "Only IG", "callback_data": "post:instagram"},
+                    {"text": "Make Funnier", "callback_data": "action:funny"},
+                    {"text": "Serious Mode", "callback_data": "action:serious"},
+                    {"text": "Next Digest", "callback_data": "action:next"},
                 ],
             ]
         }
@@ -1183,7 +1192,14 @@ class BotController:
             push_state_to_gist_async()
             summary = "\n".join(f"- {k}: {v}" for k, v in results.items())
             header = "Approved & logged to no-repeat history!" if published_platforms else "Publish finished with errors (not logged to history):"
-            reply_kb = self._build_retry_keyboard(self.last_failed_platforms) if self.last_failed_platforms else None
+            all_published = all(
+                self.last_publish_results.get(p, "").startswith("PUBLISHED") for p in SUPPORTED_PLATFORMS
+            )
+            reply_kb = (
+                self._build_retry_keyboard(self.last_failed_platforms)
+                if (self.last_failed_platforms or not all_published)
+                else None
+            )
             self._notify(f"{header}\n\nPlatform Status:\n{summary}", reply_markup=reply_kb)
 
     def _deliver_preview(self, story: dict, report_lines: List[str], provider: str) -> None:
