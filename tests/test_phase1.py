@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
 from PIL import Image
 
 import llm_brain  # noqa: E402
-from ass_captions import build_ass_file  # noqa: E402
+from ass_captions import FONT_BY_LANG, build_ass_file  # noqa: E402
 from audio_engine import SAMPLE_RATE, SceneAudio, WordTiming, _synthesize_scene, resolve_scene_voice  # noqa: E402
 from fetch_news import load_configured_topics, parse_topics_text  # noqa: E402
 from history_store import HistoryStore  # noqa: E402
@@ -186,7 +186,7 @@ class V2PipelineTests(unittest.TestCase):
             hindi_story["scenes"][0]["headline"] = "आईपीएल नीलामी\n28 करोड़!"
             ass_file = build_ass_file(hindi_story, scene_audios, tmp_path / "hi.ass", use_ass_headlines=True)
             ass_txt = ass_file.read_text(encoding="utf-8-sig")
-            self.assertIn("Nirmala UI", ass_txt)
+            self.assertIn(FONT_BY_LANG["hi"], ass_txt)
             self.assertIn("आईपीएल नीलामी", ass_txt)
 
             five_story = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
@@ -839,7 +839,7 @@ class V2PipelineTests(unittest.TestCase):
                 has_presenter=True,
             )
             ass_content = hi_ass.read_text(encoding="utf-8-sig")
-            self.assertIn("Style: PollOption,Nirmala UI", ass_content)
+            self.assertIn(f"Style: PollOption,{FONT_BY_LANG['hi']}", ass_content)
             self.assertIn("सोने के दाम गिरे", ass_content)
             self.assertIn("इसरो मिशन", ass_content)
 
