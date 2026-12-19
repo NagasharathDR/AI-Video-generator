@@ -496,6 +496,7 @@ class V2PipelineTests(unittest.TestCase):
                 patch("telegram_bot.pick_and_write_story", side_effect=fake_pick),
                 patch("telegram_bot.revise_story", return_value=(five_digest, "Groq Free")),
                 patch("telegram_bot.render_verified_story", side_effect=fake_render),
+                patch("telegram_bot.publish_all", return_value={"youtube": "PUBLISHED (https://youtube.com/shorts/mock1)"}),
             ):
                 # 1) /new opens Step 1 topic picker first (no video yet)
                 bot.handle_chat_command("/new")
