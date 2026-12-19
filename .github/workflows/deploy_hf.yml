@@ -33,13 +33,29 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout full history for Hugging Face
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Push main branch to Hugging Face Space
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install huggingface_hub
+        run: pip install --no-cache-dir huggingface_hub
+
+      - name: Deploy repository to Hugging Face Space (with Xet binary support)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          git push --force "https://Nagasharath:${HF_TOKEN}@huggingface.co/spaces/Nagasharath/vibe-pettige-bot" HEAD:refs/heads/main
+          python -c "
+          import os
+          from huggingface_hub import HfApi
+          HfApi(token=os.environ['HF_TOKEN']).upload_folder(
+              folder_path='.',
+              repo_id='Nagasharath/vibe-pettige-bot',
+              repo_type='space',
+              commit_message='Deploy from GitHub Actions',
+              ignore_patterns=['.git/**', '.github/**', '.env', 'client_secrets.json', 'data/**', 'output/**', '**/__pycache__/**', '*.pyc', '.gitattributes'],
+          )
+          "
