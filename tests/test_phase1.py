@@ -371,6 +371,7 @@ class V2PipelineTests(unittest.TestCase):
             out_file = Path(tmp) / "scene_00.mp3"
             with (
                 patch("audio_engine._stream_edge_tts", side_effect=stalled_stream),
+                patch("audio_engine.platform.system", return_value="Windows"),
                 patch("audio_engine._sapi_fallback_wav", return_value=[WordTiming("hi", 0.0, 0.2)]) as mock_sapi,
             ):
                 words = asyncio.run(
@@ -378,6 +379,14 @@ class V2PipelineTests(unittest.TestCase):
                 )
                 mock_sapi.assert_called_once()
                 self.assertEqual(len(words), 1)
+            with (
+                patch("audio_engine._stream_edge_tts", side_effect=stalled_stream),
+                patch("audio_engine.platform.system", return_value="Linux"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    asyncio.run(
+                        _synthesize_scene("Hello world", "en-IN-NeerjaNeural", "+5%", out_file, attempt_timeout=0.02)
+                    )
 
     def test_free_llm_fallback_and_language_switch(self) -> None:
         def fail_one(_prompt: str) -> str:

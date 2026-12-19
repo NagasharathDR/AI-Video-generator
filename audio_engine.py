@@ -195,7 +195,8 @@ async def _synthesize_scene(
 
     if platform.system() == "Windows":
         return _sapi_fallback_wav(text, mp3_path)
-    raise RuntimeError(f"TTS synthesis failed across all voices: {last_exc}")
+    err_detail = f"{type(last_exc).__name__}: {last_exc}".rstrip(": ") if last_exc else "timeout"
+    raise RuntimeError(f"TTS synthesis failed across all voices ({err_detail})")
 
 
 def _mp3_to_pcm_mono(mp3_path: Path) -> np.ndarray:
