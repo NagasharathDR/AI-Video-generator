@@ -1051,6 +1051,96 @@ class V2PipelineTests(unittest.TestCase):
                 self.assertIsNotNone(picked_p)
                 self.assertNotEqual(picked_p.name, "aviation_flight.png")
 
+    def test_cloud_deployment_helpers(self):
+        import io
+        import urllib.request
+        import telegram_bot
+        import app as space_app
+        from publishers.youtube_publisher import load_youtube_oauth
+
+        # 1) /health server responds 200 JSON on /health and 404 elsewhere
+        ctrl = telegram_bot.BotController(tg=None, chat_id="")
+        ctrl.voice_mode = "bunty"
+        srv = telegram_bot._start_health_server(ctrl, 0)
+        try:
+            port = srv.server_address[1]
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(data["status"], "ok")
+                self.assertEqual(data["voice"], "bunty")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 2) Gist sync cleanly no-ops without env vars and round-trips mocked JSON when configured
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("STATE_GIST_ID", None)
+            os.environ.pop("GITHUB_TOKEN", None)
+            self.assertFalse(telegram_bot.sync_state_from_gist())
+            self.assertFalse(telegram_bot.push_state_to_gist())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            mock_gist_resp = io.BytesIO(
+                json.dumps(
+                    {
+                        "files": {
+                            "bot_state.json": {"content": json.dumps({"voice_mode": "bunty"})},
+                            "ad_config.json": {"content": json.dumps({"enabled": True, "brand": "TestBrand"})},
+                        }
+                    }
+                ).encode("utf-8")
+            )
+
+            class _MockResp:
+                status = 200
+                def __init__(self, bio):
+                    self._bio = bio
+                def read(self):
+                    return self._bio.read()
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    return False
+
+            with patch.dict(os.environ, {"STATE_GIST_ID": "abc123", "GITHUB_TOKEN": "ghp_test"}):
+                with patch("urllib.request.urlopen", return_value=_MockResp(mock_gist_resp)):
+                    self.assertTrue(telegram_bot.sync_state_from_gist(data_dir=tp))
+                self.assertEqual(json.loads((tp / "bot_state.json").read_text(encoding="utf-8"))["voice_mode"], "bunty")
+
+                pushed_bodies = []
+
+                def _capture_patch(req, timeout=15):
+                    pushed_bodies.append(json.loads(req.data.decode("utf-8")))
+                    return _MockResp(io.BytesIO(b"{}"))
+
+                with patch("urllib.request.urlopen", side_effect=_capture_patch):
+                    self.assertTrue(telegram_bot.push_state_to_gist(data_dir=tp))
+                self.assertIn("bot_state.json", pushed_bodies[0]["files"])
+                self.assertIn("ad_config.json", pushed_bodies[0]["files"])
+
+        # 3) YouTube OAuth loads purely from env secrets without disk JSON files
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_sec = Path(tmp) / "no_secrets.json"
+            missing_tok = Path(tmp) / "no_token.json"
+            with patch.dict(
+                os.environ,
+                {
+                    "YT_CLIENT_ID": "cid_env",
+                    "YT_CLIENT_SECRET": "csec_env",
+                    "YT_REFRESH_TOKEN": "rtok_env",
+                },
+            ):
+                creds = load_youtube_oauth(secrets_path=missing_sec, token_path=missing_tok)
+                self.assertEqual(creds, ("cid_env", "csec_env", "rtok_env"))
+
+        # 4) Gradio status markdown never leaks secret tokens
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123456:SECRET_SHOULD_NOT_APPEAR"}):
+            md = space_app.build_status_markdown()
+            self.assertIn("Publishing Channels", md)
+            self.assertNotIn("SECRET_SHOULD_NOT_APPEAR", md)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
