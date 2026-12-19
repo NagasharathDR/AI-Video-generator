@@ -647,6 +647,17 @@ def pick_and_write_story(
     return cleaned, provider
 
 
+def _count_changed_scenes(orig_scenes: List[dict], new_scenes: List[dict]) -> int:
+    """Count how many scenes genuinely rewrote narration compared to the prior draft."""
+    orig_lines = [" ".join(str(s.get("narration", "")).lower().split()) for s in orig_scenes]
+    new_lines = [" ".join(str(s.get("narration", "")).lower().split()) for s in new_scenes]
+    changed = 0
+    for idx, line in enumerate(new_lines):
+        if idx >= len(orig_lines) or (line and line != orig_lines[idx]):
+            changed += 1
+    return changed
+
+
 def revise_story(
     current_story: dict,
     instruction: str,
@@ -671,11 +682,33 @@ def revise_story(
     elif "dual host" in low or "two voices" in low:
         voice_mode = "dual_host"
 
+    is_funny = any(k in low for k in ("funny", "funnier", "comedy", "humor", "humour", "witty", "joke", "roast", "banter", "sarcas"))
+    is_serious = any(k in low for k in ("serious", "formal", "crisp", "professional", "calm"))
+
+    style_rules = ""
+    desired_rate = str(current_story.get("rate") or "+5%")
+    if is_funny:
+        desired_rate = "+10%"
+        style_rules = (
+            "\nMANDATORY COMEDY REWRITE RULES:\n"
+            "- Do NOT return the same sentences with minor edits. Rewrite EVERY scene's narration, headline, and pop_lines "
+            "with playful Indian observational humor, relatable wit, lighthearted punchlines, and expressive reactions (keep facts true!).\n"
+            "- Set 'mood' across story scenes to 'smirk' or 'shock', set 'sfx' to 'boing' or 'pop', and set top-level 'rate' to '+10%'.\n"
+        )
+    elif is_serious:
+        desired_rate = "+4%"
+        style_rules = (
+            "\nMANDATORY SERIOUS REWRITE RULES:\n"
+            "- Rewrite EVERY scene's narration and headline in crisp, authoritative prime-time newsroom tone with zero slang.\n"
+            "- Set 'mood' to 'serious' or 'neutral', 'sfx' to 'whoosh', and top-level 'rate' to '+4%'.\n"
+        )
+
     prompt = (
         f"User Telegram feedback: {instruction!r}\n"
         f"Target WHOLE-VIDEO Language: {lang_desc} (language code: {target_lang})\n"
         f"Voice Mode: {voice_mode}\n"
-        f"Channel handle: {handle}\n\n"
+        f"Channel handle: {handle}\n"
+        f"{style_rules}\n"
         f"Current story JSON:\n{json.dumps(current_story, indent=2, ensure_ascii=False)}\n\n"
         f"Fresh topic re-check snippets (if user asked to re-check facts/players/prices):\n"
         f"{json.dumps(recheck, indent=2, ensure_ascii=False)}\n\n"
@@ -686,6 +719,20 @@ def revise_story(
         f"and return the complete updated story JSON."
     )
     revised, provider = call_free_llm_json(prompt)
+    orig_scenes = current_story.get("scenes", [])
+    rev_scenes = revised.get("scenes", [])
+    min_needed = max(1, len(orig_scenes) // 2)
+    if (is_funny or is_serious) and _count_changed_scenes(orig_scenes, rev_scenes) < min_needed:
+        tone_lbl = "hilarious, witty, punchy comedy" if is_funny else "crisp, authoritative serious newsroom"
+        retry_prompt = (
+            prompt
+            + f"\n\nCRITICAL REJECTION: Your previous draft kept the exact same narration lines! "
+            f"Rewrite EVERY scene's narration and headline from scratch in a {tone_lbl} voice — zero copy-paste from the prior script."
+        )
+        revised2, provider2 = call_free_llm_json(retry_prompt)
+        if _count_changed_scenes(orig_scenes, revised2.get("scenes", [])) > _count_changed_scenes(orig_scenes, rev_scenes):
+            revised, provider = revised2, provider2
+
     # Preserve existing verified fact_checks/sources during style or language rewrites
     is_topic_switch = any(k in low for k in ("next", "another", "change news", "switch to", "ipl", "geopolitics"))
     if not is_topic_switch:
@@ -695,6 +742,7 @@ def revise_story(
             rev_ver["sources"] = prev_ver.get("sources", [])
         if len(rev_ver.get("fact_checks", [])) < len(prev_ver.get("fact_checks", [])):
             rev_ver["fact_checks"] = prev_ver.get("fact_checks", [])
+    revised["rate"] = desired_rate
     cleaned = _sanitize_story(
         revised,
         handle=handle,
@@ -702,6 +750,12 @@ def revise_story(
         language=target_lang,
         voice_mode=voice_mode,
     )
+    cleaned["rate"] = desired_rate
+    if is_funny:
+        for i, sc in enumerate(cleaned.get("scenes", [])):
+            if sc.get("visual") not in ("interactive_poll", "sponsor_ad"):
+                sc["mood"] = "smirk" if i % 2 == 0 else "shock"
+                sc["sfx"] = "boing" if i % 2 == 1 else "pop"
     if current_story.get("template") and not cleaned.get("template"):
         cleaned["template"] = current_story["template"]
     cleaned = append_sponsor_ad_scene(cleaned, ad_config)

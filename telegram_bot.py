@@ -28,7 +28,7 @@ from fetch_news import (
 )
 from history_store import HistoryStore
 from llm_brain import detect_language_from_text, format_ad_from_freeform, pick_and_write_story, revise_story, select_diverse_pool
-from publishers.manager import get_connection_status, publish_all
+from publishers.manager import SUPPORTED_PLATFORMS, get_connection_status, normalize_platforms, publish_all
 from renderer import render_video
 from verify_story import VerificationError, verify_story, write_verification_report
 
@@ -171,8 +171,18 @@ class TelegramClient:
 APPROVAL_KEYBOARD = {
     "inline_keyboard": [
         [
-            {"text": "Post All", "callback_data": "action:post"},
+            {"text": "Post All (IG+FB+YT)", "callback_data": "post:all"},
             {"text": "Next Digest", "callback_data": "action:next"},
+        ],
+        [
+            {"text": "Only YT", "callback_data": "post:youtube"},
+            {"text": "Only FB", "callback_data": "post:facebook"},
+            {"text": "Only IG", "callback_data": "post:instagram"},
+        ],
+        [
+            {"text": "YT + FB", "callback_data": "post:youtube,facebook"},
+            {"text": "IG + FB", "callback_data": "post:instagram,facebook"},
+            {"text": "YT + IG", "callback_data": "post:youtube,instagram"},
         ],
         [
             {"text": "Hindi", "callback_data": "lang:hi"},
@@ -423,6 +433,8 @@ class BotController:
         self._selection_timer: Optional[threading.Timer] = None
         self.stop_job_event = threading.Event()
         self._active_tracker: Optional[_ProgressTracker] = None
+        self.last_failed_platforms: List[str] = []
+        self.last_publish_results: Dict[str, str] = {}
         state = self._read_state()
         self.voice_mode: str = str(state.get("voice_mode") or os.getenv("VOICE_MODE", "dual_host")).strip()
         self.template_mode: str = str(state.get("template_mode") or os.getenv("REEL_TEMPLATE", "auto")).strip()
@@ -716,6 +728,8 @@ class BotController:
         global _ACTIVE_CANCEL_EVENT
         prev = _ACTIVE_CANCEL_EVENT
         _ACTIVE_CANCEL_EVENT = self.stop_job_event
+        self.last_failed_platforms.clear()
+        self.last_publish_results.clear()
         try:
             return render_verified_story(story, progress_cb=progress_cb)
         finally:
@@ -836,7 +850,7 @@ class BotController:
                 "- /channels: Check Instagram, Facebook & YouTube publishing connection status\n"
                 "- /new hindi | /new kannada | /new tamil | /new telugu | /new auto\n"
                 "- /status: Check draft, voice, template, AD & background progress\n"
-                "- Reply 'post' (or tap Post All) to approve & publish"
+                "- Reply 'post', '/post yt,fb', '/retry', or tap platform buttons to publish"
             )
             return
 
@@ -996,6 +1010,18 @@ class BotController:
             self.approve_and_post()
             return
 
+        if low.startswith("/post"):
+            arg = cmd[5:].strip()
+            self.input_stage = ""
+            targets = normalize_platforms(arg) if arg else list(SUPPORTED_PLATFORMS)
+            self.approve_and_post(platforms=targets)
+            return
+
+        if low in ("retry", "/retry", "retry failed"):
+            self.input_stage = ""
+            self.retry_failed_post()
+            return
+
         if low in ("/menu", "menu", "news list", "list", "show news", "next", "next news", "change news", "another news"):
             if low in ("next", "next news", "change news", "another news"):
                 with self.lock:
@@ -1100,39 +1126,81 @@ class BotController:
                 self._deliver_preview(revised, report_lines, provider)
                 tracker.finish("Done! Review your updated video below.")
 
-    def approve_and_post(self) -> None:
+    @staticmethod
+    def _build_retry_keyboard(failed_platforms: List[str]) -> dict:
+        short = {"youtube": "YT", "facebook": "FB", "instagram": "IG"}
+        failed_lbl = "+".join(short.get(p, p.upper()) for p in failed_platforms)
+        return {
+            "inline_keyboard": [
+                [{"text": f"Retry Failed ({failed_lbl})", "callback_data": "retry:failed"}],
+                [
+                    {"text": "Only YT", "callback_data": "post:youtube"},
+                    {"text": "Only FB", "callback_data": "post:facebook"},
+                    {"text": "Only IG", "callback_data": "post:instagram"},
+                ],
+            ]
+        }
+
+    def retry_failed_post(self) -> None:
+        if not self.last_failed_platforms:
+            self._notify("No failed platform upload pending retry. Tap Post All or use /post yt|fb|ig anytime.")
+            return
+        self.approve_and_post(platforms=list(self.last_failed_platforms))
+
+    def approve_and_post(self, platforms: Optional[List[str]] = None) -> None:
         with self.lock:
             if not STORY_PATH.exists() or not VIDEO_PATH.exists():
                 self._notify("No rendered video found to post. Send /new first.")
                 return
             story = json.loads(STORY_PATH.read_text(encoding="utf-8"))
-            self.current_stage = "Uploading approved Reel to connected platforms..."
-            self._notify("Publishing approved Reel to connected platforms...")
-            results = publish_all(VIDEO_PATH, story)
+            target_list = normalize_platforms(platforms)
+            target_lbl = ", ".join(p.title() for p in target_list)
+            self.current_stage = f"Uploading approved Reel ({target_lbl})..."
+            self._notify(f"Publishing approved Reel to: {target_lbl}...")
+            results = publish_all(VIDEO_PATH, story, platforms=target_list)
+
+            for plat, res in results.items():
+                self.last_publish_results[plat] = res
+                if res.startswith("FAILED"):
+                    if plat not in self.last_failed_platforms:
+                        self.last_failed_platforms.append(plat)
+                elif plat in self.last_failed_platforms:
+                    self.last_failed_platforms.remove(plat)
 
             sources = [s.get("name", "") for s in story.get("verification", {}).get("sources", [])]
-            hist = HistoryStore(HISTORY_PATH)
-            covered_titles = story.get("story_titles") or [story.get("title", "")]
-            platforms = [k for k, v in results.items() if v.startswith("PUBLISHED")]
-            for st_title in covered_titles:
-                if st_title:
-                    hist.record_story(
-                        title=st_title,
-                        category=story.get("category", "Digest"),
-                        sources=sources,
-                        platforms=platforms,
-                    )
+            published_platforms = [k for k, v in results.items() if v.startswith("PUBLISHED")]
+            if published_platforms:
+                hist = HistoryStore(HISTORY_PATH)
+                covered_titles = story.get("story_titles") or [story.get("title", "")]
+                for st_title in covered_titles:
+                    if st_title:
+                        hist.record_story(
+                            title=st_title,
+                            category=story.get("category", "Digest"),
+                            sources=sources,
+                            platforms=published_platforms,
+                        )
             push_state_to_gist_async()
             summary = "\n".join(f"- {k}: {v}" for k, v in results.items())
-            self._notify(f"Approved & logged to no-repeat history!\n\nPlatform Status:\n{summary}")
+            header = "Approved & logged to no-repeat history!" if published_platforms else "Publish finished with errors (not logged to history):"
+            reply_kb = self._build_retry_keyboard(self.last_failed_platforms) if self.last_failed_platforms else None
+            self._notify(f"{header}\n\nPlatform Status:\n{summary}", reply_markup=reply_kb)
 
     def _deliver_preview(self, story: dict, report_lines: List[str], provider: str) -> None:
         sources_short = ", ".join(s.get("name", "") for s in story.get("verification", {}).get("sources", []))
+        scenes = story.get("scenes", [])
+        hook_line = str(scenes[0].get("narration", "")).strip() if scenes else ""
+        beat_line = str(scenes[1].get("narration", "")).strip() if len(scenes) > 1 else ""
+        preview_bits = ""
+        if hook_line:
+            preview_bits += f"\nHook: {hook_line[:90]}"
+        if beat_line:
+            preview_bits += f"\nStory 1: {beat_line[:110]}"
         tg_caption = (
             f"{story.get('title', 'Draft Reel')}\n"
-            f"Category: {story.get('category', 'News')} | LLM: {provider}\n"
-            f"Verified by: {sources_short}\n\n"
-            f"Reply with any edit (e.g. 'make it serious', 'change hook', 'next news') or tap Post All."
+            f"Category: {story.get('category', 'News')} | LLM: {provider} | Rate: {story.get('rate', '+5%')}\n"
+            f"Verified by: {sources_short}{preview_bits}\n\n"
+            f"Pick platforms below (All / Only YT / FB / IG) or reply with an edit ('make it funnier', 'next news')."
         )
         if self.tg and self.chat_ids:
             for cid in self.chat_ids:
@@ -1235,12 +1303,20 @@ def run_polling(controller: BotController, tg: TelegramClient) -> None:
                             controller.handle_chat_command("/ad")
                         else:
                             tg.call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Got it! Working in background..."})
-                            if action == "action:post":
+                            if action == "action:post" or action == "post:all":
                                 controller.run_in_background(controller.approve_and_post)
+                            elif action.startswith("post:"):
+                                sel_plats = normalize_platforms(action.split(":", 1)[1])
+                                controller.run_in_background(controller.approve_and_post, sel_plats)
+                            elif action == "retry:failed":
+                                controller.run_in_background(controller.retry_failed_post)
                             elif action == "action:next":
                                 controller.run_in_background(controller.handle_chat_command, "next news")
                             elif action == "action:funny":
-                                controller.run_in_background(controller.handle_chat_command, "make it funnier with punchy comedy reactions")
+                                controller.run_in_background(
+                                    controller.handle_chat_command,
+                                    "make every scene funnier with punchy comedy reactions and witty headlines",
+                                )
                             elif action == "action:serious":
                                 controller.run_in_background(controller.handle_chat_command, "rewrite in a crisp serious news tone")
                             elif action == "action:cricket":

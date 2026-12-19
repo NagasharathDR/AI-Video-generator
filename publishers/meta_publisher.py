@@ -60,14 +60,15 @@ def _upload_binary_rupload(
     video_bytes: bytes,
     access_token: str,
     content_type: str = "application/octet-stream",
-    chunk_size: int = 524_288,
+    chunk_size: int | None = 524_288,
 ) -> dict:
-    """Upload MP4 bytes in 512 KB chunks with retry/resume on transient socket resets."""
+    """Upload MP4 bytes (single POST when chunk_size is None, else chunked) with retry/resume."""
     total_size = len(video_bytes)
+    effective_chunk = total_size if (chunk_size is None or chunk_size <= 0) else chunk_size
     offset = 0
     last_resp: dict = {"success": True}
     while offset < total_size or total_size == 0:
-        chunk = video_bytes[offset : offset + chunk_size]
+        chunk = video_bytes[offset : offset + effective_chunk]
         req = urllib.request.Request(
             upload_uri,
             data=chunk,
@@ -114,9 +115,9 @@ def publish_instagram_reel(
     ig_user_id: str,
     access_token: str,
     poll_interval: float = 4.0,
-    max_polls: int = 35,
+    max_polls: int = 45,
 ) -> str:
-    """Publish local MP4 to Instagram Reels via resumable container upload + publish."""
+    """Publish local MP4 to Instagram Reels via single-POST resumable container upload + publish."""
     ver = _graph_version()
     base = f"https://graph.facebook.com/{ver}"
 
@@ -136,16 +137,15 @@ def publish_instagram_reel(
     if not container_id or not upload_uri:
         raise RuntimeError(f"Instagram container init failed: {init_res}")
 
-    # 2) Upload local video bytes to rupload.facebook.com
-    # Meta's ig-api-upload edge occasionally throws HTTP 400 ProcessingFailedError after ~35-40s
-    # even when bytes finished arriving and container continues processing to FINISHED asynchronously.
+    # 2) Upload full local video bytes in one POST (ig-api-upload expects octet-stream offset=0)
     rupload_err = ""
     try:
         up_res = _upload_binary_rupload(
             upload_uri,
             video_path.read_bytes(),
             access_token,
-            content_type="video/mp4",
+            content_type="application/octet-stream",
+            chunk_size=None,
         )
         if not up_res.get("success", True):
             raise RuntimeError(f"Instagram binary upload rejected: {up_res}")
@@ -154,9 +154,10 @@ def publish_instagram_reel(
             raise
         rupload_err = str(exc)
 
-    # 3) Poll container status until FINISHED
+    # 3) Poll container status until FINISHED (fail fast after 4 checks if rupload returned ProcessingFailedError)
     status_code = ""
-    for _ in range(max_polls):
+    effective_polls = min(max_polls, 4) if rupload_err else max_polls
+    for _ in range(effective_polls):
         q = urllib.parse.urlencode({"fields": "status_code,status", "access_token": access_token})
         st = _get_json(f"{base}/{container_id}?{q}")
         status_code = str(st.get("status_code", "")).upper()

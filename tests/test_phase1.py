@@ -1151,6 +1151,137 @@ class V2PipelineTests(unittest.TestCase):
             self.assertNotIn("SECRET_SHOULD_NOT_APPEAR", md)
             self.assertIn("ZeroGPU ready", space_app.gpu_probe())
 
+    def test_step1_ig_single_rupload_selective_retry_and_funnier_rewrite(self) -> None:
+        import telegram_bot
+        from publishers.manager import normalize_platforms, publish_all
+        from publishers.meta_publisher import publish_instagram_reel
+
+        # 1) Instagram uses single-POST octet-stream rupload (not 512KB chunking)
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            mp4 = tp / "big_reel.mp4"
+            payload_bytes = b"M" * 700_000  # > 512KB old chunk size
+            mp4.write_bytes(payload_bytes)
+            rupload_calls = []
+
+            def fake_post_form(url, params, bearer=None, timeout=30):
+                if url.endswith("/media"):
+                    return {"id": "c_1", "uri": "https://rupload.facebook.com/ig-api-upload/c_1"}
+                return {"id": "ig_999"}
+
+            def fake_rupload(upload_uri, video_bytes, access_token, content_type="application/octet-stream", chunk_size=524_288):
+                rupload_calls.append((content_type, chunk_size, len(video_bytes)))
+                return {"success": True}
+
+            with (
+                patch("publishers.meta_publisher._post_form", side_effect=fake_post_form),
+                patch("publishers.meta_publisher._upload_binary_rupload", side_effect=fake_rupload),
+                patch("publishers.meta_publisher._get_json", return_value={"status_code": "FINISHED"}),
+            ):
+                res = publish_instagram_reel(mp4, "cap", "ig123", "tok123", poll_interval=0.0)
+                self.assertIn("PUBLISHED (ig_media_id=ig_999)", res)
+                self.assertEqual(rupload_calls, [("application/octet-stream", None, 700_000)])
+
+            # Fast-fail when rupload raises ProcessingFailedError (<= 4 polls, not 35)
+            poll_count = 0
+
+            def fake_get_stuck(_url):
+                nonlocal poll_count
+                poll_count += 1
+                return {"status_code": "IN_PROGRESS"}
+
+            with (
+                patch("publishers.meta_publisher._post_form", side_effect=fake_post_form),
+                patch("publishers.meta_publisher._upload_binary_rupload", side_effect=RuntimeError("HTTP 400 ProcessingFailedError")),
+                patch("publishers.meta_publisher._get_json", side_effect=fake_get_stuck),
+            ):
+                with self.assertRaises(RuntimeError):
+                    publish_instagram_reel(mp4, "cap", "ig123", "tok123", poll_interval=0.0, max_polls=35)
+                self.assertLessEqual(poll_count, 4)
+
+        # 2) Selective 1 / 2 / all platform publishing + Retry Failed tracking
+        self.assertEqual(normalize_platforms("yt, fb"), ["youtube", "facebook"])
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            fake_vid = tp / "reel.mp4"
+            fake_vid.write_bytes(b"mp4")
+            with (
+                patch.dict(os.environ, {"META_ACCESS_TOKEN": "m", "IG_USER_ID": "1", "FB_PAGE_ID": "2"}),
+                patch("publishers.manager.publish_instagram_reel", return_value="PUBLISHED (ig_media_id=1)") as mock_ig,
+                patch("publishers.manager.publish_facebook_reel", return_value="PUBLISHED (fb_video_id=2)") as mock_fb,
+                patch("publishers.manager.publish_youtube_short", return_value="PUBLISHED (https://youtube.com/shorts/3)") as mock_yt,
+            ):
+                only_yt = publish_all(fake_vid, SAMPLE_DIGEST_STORY, platforms=["yt"])
+                self.assertEqual(list(only_yt.keys()), ["youtube"])
+                mock_yt.assert_called_once()
+                mock_fb.assert_not_called()
+                mock_ig.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            fake_story_p = tp / "story.json"
+            fake_vid_p = tp / "reel.mp4"
+            fake_hist_p = tp / "history.json"
+            fake_story_p.write_text(json.dumps(SAMPLE_DIGEST_STORY), encoding="utf-8")
+            fake_vid_p.write_bytes(b"mp4")
+
+            sent_markups = []
+
+            class _RetryTg:
+                def send_message(self, _cid, _txt, reply_markup=None):
+                    sent_markups.append(reply_markup)
+                    return {"result": {"message_id": 1}}
+
+            bot = telegram_bot.BotController(tg=_RetryTg(), chat_id="12345")
+            with (
+                patch.object(telegram_bot, "STORY_PATH", fake_story_p),
+                patch.object(telegram_bot, "VIDEO_PATH", fake_vid_p),
+                patch.object(telegram_bot, "HISTORY_PATH", fake_hist_p),
+                patch("telegram_bot.publish_all") as mock_pub,
+            ):
+                mock_pub.return_value = {
+                    "instagram": "FAILED (timeout)",
+                    "facebook": "PUBLISHED (fb_video_id=11)",
+                    "youtube": "PUBLISHED (yt=22)",
+                }
+                bot.approve_and_post()
+                self.assertEqual(bot.last_failed_platforms, ["instagram"])
+                self.assertIsNotNone(sent_markups[-1])
+                self.assertIn("Retry Failed (IG)", json.dumps(sent_markups[-1]))
+
+                mock_pub.return_value = {"instagram": "PUBLISHED (ig_media_id=33)"}
+                bot.handle_chat_command("/retry")
+                mock_pub.assert_called_with(fake_vid_p, SAMPLE_DIGEST_STORY, platforms=["instagram"])
+                self.assertEqual(bot.last_failed_platforms, [])
+
+        # 3) Make It Funnier enforces comedy rewrites and retries if LLM copies unchanged text
+        unchanged = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+        funny_rewrite = json.loads(json.dumps(SAMPLE_DIGEST_STORY))
+        for idx, sc in enumerate(funny_rewrite["scenes"]):
+            sc["narration"] = f"Comedy roast line {idx}: wait till you hear this!"
+            sc["headline"] = f"FUNNY BEAT {idx}"
+
+        calls = []
+
+        def fake_llm_funny(prompt: str):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return unchanged, "Gemini Free"
+            return funny_rewrite, "Groq Free"
+
+        with patch("llm_brain.call_free_llm_json", side_effect=fake_llm_funny):
+            out_story, prov = llm_brain.revise_story(
+                SAMPLE_DIGEST_STORY,
+                "make every scene funnier with punchy comedy reactions",
+                SAMPLE_CANDIDATES,
+            )
+            self.assertEqual(len(calls), 2)
+            self.assertIn("CRITICAL REJECTION", calls[1])
+            self.assertEqual(prov, "Groq Free")
+            self.assertEqual(out_story["rate"], "+10%")
+            self.assertIn(out_story["scenes"][0]["mood"], ("smirk", "shock"))
+            self.assertIn(out_story["scenes"][0]["sfx"], ("boing", "pop"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
