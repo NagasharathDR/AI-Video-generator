@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from audio_engine import LANGUAGE_VOICES, normalize_language
+from audio_engine import GEMINI_VOICE_POOL, LANGUAGE_VOICES, normalize_language
 from fetch_news import is_seo_boilerplate
 
 ALLOWED_VISUALS = (
@@ -127,6 +127,7 @@ Rules:
   - Set "media_mode": "openverse_cc0" ONLY when a generic real-world CC0 photo makes sense, and always provide a backup "prop" in case no candidate passes Vision verification.
 - Never use the same "prop" filename twice in the same video—alternate across distinct 3D props, "openverse_cc0" photos, or "interactive" cards (`counter`, `meme_pop`) so every scene has a fresh visual.
 - Never use an unrelated visual or stock chart for a sports, court, aviation, space, or legal story.
+- Optional "gemini_voices": pick 1 or at most 2 voice names from ["Elio", "Cleo", "Puck", "Kore", "Zephyr", "Charon", "Fenrir", "Aoede"] that best fit this news mood (NEVER more than 2 voices per news video; e.g. ["Elio", "Cleo"] for balanced anchor banter, ["Puck", "Zephyr"] for upbeat sports/tech, ["Charon", "Kore"] for serious geopolitics).
 - For political or geopolitical disputes, attribute claims neutrally to the sides/outlets reported.
 - Include verified sources (>=2 distinct source domains) and at least one explicit 'fact_checks' entry per covered story.
 """
@@ -307,6 +308,21 @@ def call_free_llm_json(prompt: str) -> Tuple[dict, str]:
     raise LLMError("All LLM providers failed: " + " | ".join(errors))
 
 
+def _sanitize_gemini_voices(raw_voices: Any) -> List[str]:
+    """Ensure LLM-selected Gemini TTS voices stay within allowed pool and strictly <= 2 per video."""
+    valid_map = {v.lower(): v for v in GEMINI_VOICE_POOL}
+    items = [raw_voices] if isinstance(raw_voices, str) else (raw_voices if isinstance(raw_voices, list) else [])
+    out: List[str] = []
+    for item in items:
+        key = str(item).strip().lower()
+        canonical = valid_map.get(key)
+        if canonical and canonical not in out:
+            out.append(canonical)
+        if len(out) >= 2:
+            break
+    return out or ["Elio", "Cleo"]
+
+
 def _sanitize_story(
     story: dict,
     handle: str,
@@ -319,6 +335,7 @@ def _sanitize_story(
     pair = LANGUAGE_VOICES.get(lang, LANGUAGE_VOICES["en"])
     story["language"] = lang
     story["voice_mode"] = voice_mode or story.get("voice_mode", "dual_host")
+    story["gemini_voices"] = _sanitize_gemini_voices(story.get("gemini_voices"))
     story["handle"] = handle
     story.setdefault("presenter", "fox")
     story["voice"] = pair[1]

@@ -879,7 +879,7 @@ class BotController:
                 "- /menu: Jump straight to the latest 20+-story LLM-screened news list\n"
                 "- /topics gold, share market, ipl, olympics (view or set search topics)\n"
                 "- /ad: Add/edit optional End AD (send Brand | Offer | Pitch | CTA or a photo+caption; /ad on|off|clear)\n"
-                "- /voice bunty | dual | dual_bunty (switch between free Bunty male voice & Dual-Host banter)\n"
+                "- /voice bunty | dual | dual_bunty | gemini (switch between Edge TTS & Gemini TTS voices)\n"
                 "- /template auto | cyber | breaking | gold | slate | magazine (daily theme)\n"
                 "- /channels: Check Instagram, Facebook & YouTube publishing connection status\n"
                 "- /new hindi | /new kannada | /new tamil | /new telugu | /new auto\n"
@@ -890,8 +890,8 @@ class BotController:
 
         if low.startswith("/voice"):
             arg = cmd[6:].strip().lower()
-            if arg in ("bunty", "dual", "dual_host", "dual_bunty", "single", "single_host"):
-                mode = "dual_host" if arg == "dual" else ("single_host" if arg == "single" else arg)
+            if arg in ("bunty", "dual", "dual_host", "dual_bunty", "single", "single_host", "gemini", "gemini_tts"):
+                mode = "dual_host" if arg == "dual" else ("single_host" if arg == "single" else ("gemini" if arg == "gemini_tts" else arg))
                 self.voice_mode = mode
                 self._write_state({"voice_mode": mode})
                 self._notify(f"Voice preset set to: {mode}")
@@ -900,8 +900,9 @@ class BotController:
                     f"Current voice preset: {self.voice_mode}\n"
                     "Switch anytime:\n"
                     "- /voice bunty (Free punchy Indian male Edge TTS)\n"
-                    "- /voice dual (Default alternating Male + Female banter)\n"
-                    "- /voice dual_bunty (Bunty male + Expressive female banter)"
+                    "- /voice dual (Default alternating Male + Female Edge TTS)\n"
+                    "- /voice dual_bunty (Bunty male + Expressive female banter)\n"
+                    "- /voice gemini (Gemini 3.8 Flash TTS for EN with <=2 LLM-picked voices; Edge TTS for regional)"
                 )
             return
 

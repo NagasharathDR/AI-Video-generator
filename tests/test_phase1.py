@@ -1351,6 +1351,45 @@ class V2PipelineTests(unittest.TestCase):
                 self.assertTrue(all(len(msg) <= 4096 for msg, _ in sent_msgs))
                 self.assertIsNotNone(sent_msgs[-1][1])  # selection keyboard on final message
 
+    def test_gemini_tts_max2_voices_and_regional_fallback(self) -> None:
+        import telegram_bot
+        from llm_brain import _sanitize_gemini_voices
+
+        # 1) LLM voice choices capped strictly at <= 2 allowed Gemini voices
+        self.assertEqual(_sanitize_gemini_voices(["puck", "kore", "elio", "invalid_voice"]), ["Puck", "Kore"])
+        self.assertEqual(_sanitize_gemini_voices([]), ["Elio", "Cleo"])
+
+        # 2) English uses Gemini pair; regional Kannada defaults to native Edge TTS
+        en_story = {"language": "en", "voice_mode": "gemini", "gemini_voices": ["Elio", "Cleo"]}
+        v0, _, _ = resolve_scene_voice(en_story, {"host": 0}, 0)
+        v1, _, _ = resolve_scene_voice(en_story, {"host": 1}, 1)
+        self.assertEqual(v0, "gemini:Elio")
+        self.assertEqual(v1, "gemini:Cleo")
+
+        kn_story = {"language": "kn", "voice_mode": "gemini", "gemini_voices": ["Elio", "Cleo"]}
+        kv0, _, _ = resolve_scene_voice(kn_story, {"host": 0}, 0)
+        kv1, _, _ = resolve_scene_voice(kn_story, {"host": 1}, 1)
+        self.assertEqual(kv0, "kn-IN-GaganNeural")
+        self.assertEqual(kv1, "kn-IN-SapnaNeural")
+
+        # 3) Gemini TTS errors cleanly fall back to Edge TTS without breaking synthesis
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            out_p = tp / "g_fallback.mp3"
+            with (
+                patch("audio_engine._synthesize_gemini_tts_sync", side_effect=RuntimeError("429 quota")),
+                patch("audio_engine._stream_edge_tts", return_value=(b"mp3data", [WordTiming("hi", 0.0, 0.2)])) as mock_edge,
+            ):
+                words = asyncio.run(_synthesize_scene("Hello news", "gemini:Elio", "+5%", out_p, language="en"))
+                mock_edge.assert_called_once()
+                self.assertEqual(len(words), 1)
+
+            # 4) /voice gemini updates controller state cleanly
+            bot = telegram_bot.BotController(tg=None, chat_id="")
+            with patch.object(telegram_bot, "STATE_PATH", tp / "bot_state.json"):
+                bot.handle_chat_command("/voice gemini")
+                self.assertEqual(bot.voice_mode, "gemini")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

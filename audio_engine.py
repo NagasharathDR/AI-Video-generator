@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import math
+import os
 import platform
 import shutil
 import subprocess
+import urllib.request
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +42,9 @@ BUNTY_VOICES = {
     "ta": "ta-IN-ValluvarNeural",
     "te": "te-IN-MohanNeural",
 }
+
+GEMINI_VOICE_POOL = ("Elio", "Cleo", "Puck", "Kore", "Zephyr", "Charon", "Fenrir", "Aoede")
+DEFAULT_GEMINI_PAIR = ("Elio", "Cleo")
 
 LANGUAGE_ALIASES = {
     "en": "en", "english": "en",
@@ -77,6 +84,23 @@ def resolve_scene_voice(story: dict, scene: dict, scene_idx: int) -> tuple[str, 
             voice = pair[1]
             default_rate = "+10%"
             default_pitch = "+2Hz"
+    elif voice_mode == "gemini":
+        use_gemini_regional = os.getenv("GEMINI_TTS_REGIONAL", "").strip().lower() in ("1", "true", "yes")
+        if lang == "en" or use_gemini_regional:
+            raw_pair = story.get("gemini_voices")
+            pair_list = [str(v).strip() for v in raw_pair if str(v).strip() in GEMINI_VOICE_POOL][:2] if isinstance(raw_pair, list) else []
+            if not pair_list:
+                pair_list = list(DEFAULT_GEMINI_PAIR)
+            host_idx = int(scene.get("host", scene_idx % 2)) % len(pair_list)
+            voice = f"gemini:{pair_list[host_idx]}"
+            default_rate = "+10%" if scene_idx == 0 else "+5%"
+            default_pitch = "+0Hz"
+        else:
+            # Regional Indian languages default to native Indian Edge TTS for crisp regional accents & timings
+            host_idx = int(scene.get("host", scene_idx % 2)) % 2
+            voice = pair[host_idx]
+            default_rate = "+14%" if scene_idx == 0 else "+6%"
+            default_pitch = "+2Hz" if scene_idx == 0 else "+0Hz"
     elif voice_mode in ("dual_host", "dual"):
         host_idx = int(scene.get("host", scene_idx % 2)) % 2
         voice = pair[host_idx]
@@ -152,6 +176,47 @@ async def _stream_edge_tts(text: str, voice: str, rate: str, pitch: str) -> tupl
     return bytes(audio_bytes), words
 
 
+def _synthesize_gemini_tts_sync(text: str, voice_name: str, out_path: Path, timeout: float = 40.0) -> List[WordTiming]:
+    """Synthesize pure script text via Google AI Studio Gemini TTS (no style prefix spoken aloud)."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY not set")
+    model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip() or "gemini-3.8-flash-tts"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+        },
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+    raw = base64.b64decode(part["data"])
+    mime = str(part.get("mimeType", "")).lower()
+    if "pcm" in mime or "l16" in mime or not raw.startswith(b"RIFF"):
+        with wave.open(str(out_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(raw)
+    else:
+        out_path.write_bytes(raw)
+    pcm_tmp = _mp3_to_pcm_mono(out_path)
+    dur = len(pcm_tmp) / SAMPLE_RATE
+    toks = text.split()
+    if not toks:
+        return []
+    step = dur / len(toks)
+    return [WordTiming(text=tok, start=k * step, end=(k + 1) * step) for k, tok in enumerate(toks)]
+
+
 async def _synthesize_scene(
     text: str,
     voice: str,
@@ -161,9 +226,17 @@ async def _synthesize_scene(
     language: str = "en",
     attempt_timeout: float = 15.0,
 ) -> List[WordTiming]:
-    """Synthesize a single scene's narration with bounded timeouts, fallbacks, and offline backup."""
+    """Synthesize a single scene's narration with Gemini/Edge TTS, bounded timeouts, and fallbacks."""
     norm_lang = normalize_language(language)
     lang_pair = LANGUAGE_VOICES.get(norm_lang, LANGUAGE_VOICES["en"])
+    if voice.startswith("gemini:"):
+        gemini_name = voice.split(":", 1)[1].strip() or "Elio"
+        try:
+            return await asyncio.to_thread(_synthesize_gemini_tts_sync, text, gemini_name, mp3_path)
+        except Exception as exc:
+            print(f"[TTS] Gemini TTS ({gemini_name}) fell back to Edge TTS: {exc}", flush=True)
+            voice = lang_pair[1]
+
     voice_candidates = []
     extra = (voice, lang_pair[1], lang_pair[0]) + (("en-IN-NeerjaNeural",) if norm_lang == "en" else ())
     for v in extra:
