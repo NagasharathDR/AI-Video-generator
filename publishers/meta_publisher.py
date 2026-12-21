@@ -154,10 +154,9 @@ def publish_instagram_reel(
             raise
         rupload_err = str(exc)
 
-    # 3) Poll container status until FINISHED (fail fast after 4 checks if rupload returned ProcessingFailedError)
+    # 3) Poll container status until FINISHED (even after rupload ProcessingFailedError, Meta often finishes async)
     status_code = ""
-    effective_polls = min(max_polls, 4) if rupload_err else max_polls
-    for _ in range(effective_polls):
+    for _ in range(max_polls):
         q = urllib.parse.urlencode({"fields": "status_code,status", "access_token": access_token})
         st = _get_json(f"{base}/{container_id}?{q}")
         status_code = str(st.get("status_code", "")).upper()

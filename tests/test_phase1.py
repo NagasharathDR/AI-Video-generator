@@ -1183,22 +1183,22 @@ class V2PipelineTests(unittest.TestCase):
                 self.assertIn("PUBLISHED (ig_media_id=ig_999)", res)
                 self.assertEqual(rupload_calls, [("application/octet-stream", None, 700_000)])
 
-            # Fast-fail when rupload raises ProcessingFailedError (<= 4 polls, not 35)
+            # Fast-fail when container reports ERROR after rupload ProcessingFailedError
             poll_count = 0
 
-            def fake_get_stuck(_url):
+            def fake_get_error(_url):
                 nonlocal poll_count
                 poll_count += 1
-                return {"status_code": "IN_PROGRESS"}
+                return {"status_code": "IN_PROGRESS" if poll_count == 1 else "ERROR"}
 
             with (
                 patch("publishers.meta_publisher._post_form", side_effect=fake_post_form),
                 patch("publishers.meta_publisher._upload_binary_rupload", side_effect=RuntimeError("HTTP 400 ProcessingFailedError")),
-                patch("publishers.meta_publisher._get_json", side_effect=fake_get_stuck),
+                patch("publishers.meta_publisher._get_json", side_effect=fake_get_error),
             ):
                 with self.assertRaises(RuntimeError):
                     publish_instagram_reel(mp4, "cap", "ig123", "tok123", poll_interval=0.0, max_polls=35)
-                self.assertLessEqual(poll_count, 4)
+                self.assertEqual(poll_count, 2)
 
         # 2) Selective 1 / 2 / all platform publishing + Retry Failed tracking
         self.assertEqual(normalize_platforms("yt, fb"), ["youtube", "facebook"])
